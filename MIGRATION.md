@@ -14,6 +14,18 @@ When a launch is retried and Karpenter adopts the VM from the earlier attempt, i
 
 **Action required:** update the controller's custom IAM role from [`deploy/iam/karpenter-controller-role.yaml`](deploy/iam/karpenter-controller-role.yaml) to add `compute.disks.get` before upgrading. Without it, provisioning still succeeds, but an adopted VM's NodeClaim has no `status.imageID` and is not replaced when its image drifts.
 
+### Pricing API: Cloud Billing Catalog
+
+Karpenter now fetches machine type prices live from the [GCP Cloud Billing Catalog API](https://cloud.google.com/billing/docs/reference/rest) instead of using a bundled static CSV. This improves accuracy and keeps prices current without requiring a new Karpenter release.
+
+**Action required:** enable the Cloud Billing API in your GCP project:
+
+```sh
+gcloud services enable cloudbilling.googleapis.com --project=<your-project-id>
+```
+
+No new IAM roles are needed — listing public billing SKUs requires only valid GCP credentials, which the Karpenter service account already has.
+
 ## v0.9.0
 
 ### Upgrading from v0.8.0 or earlier: CSR approval is restricted
