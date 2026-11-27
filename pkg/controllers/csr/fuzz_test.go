@@ -62,15 +62,18 @@ func signedRequest(commonName string, organizations, dnsNames []string) ([]byte,
 }
 
 // requireParseInvariants checks that parseKubeletClientRequest does not panic on
-// request, yields no subject for a rejected request, and for an accepted request
-// returns a subject that matches the request as the standard library reads it.
+// request, yields no subject or request for a rejected one, and for an accepted
+// request returns a subject and parsed request that match the request as the
+// standard library reads it.
 func requireParseInvariants(t *testing.T, request []byte) {
 	t.Helper()
-	subject, err := parseKubeletClientRequest(request)
+	subject, parsed, err := parseKubeletClientRequest(request)
 	if err != nil {
+		require.Nil(t, parsed, "a rejected request must not yield a parsed request")
 		require.Equal(t, kubeletClientSubject{}, subject, "a rejected request must not yield a subject")
 		return
 	}
+	require.NotNil(t, parsed, "an accepted request must yield its parsed request")
 
 	block, _ := pem.Decode(request)
 	require.NotNil(t, block, "an accepted request must be PEM")
@@ -78,6 +81,7 @@ func requireParseInvariants(t *testing.T, request []byte) {
 	req, err := x509.ParseCertificateRequest(block.Bytes)
 	require.NoError(t, err, "an accepted request must parse")
 	require.NoError(t, req.CheckSignature(), "an accepted request must be validly signed")
+	require.Equal(t, req.Raw, parsed.Raw, "the parsed request must be the request that was sent")
 	require.Empty(t, req.DNSNames, "an accepted request must not carry SANs")
 	require.Empty(t, req.EmailAddresses)
 	require.Empty(t, req.IPAddresses)
