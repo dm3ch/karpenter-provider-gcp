@@ -396,6 +396,30 @@ Raise `sizeGiB` of the boot disk (`spec.disks[]` with `boot: true`) in the GCENo
 
 ---
 
+## NodeClaim launch fails with `InstanceIncarnationUnknown`
+
+If the `NodeClaim` `Launched` condition reports the reason `InstanceIncarnationUnknown`, a VM named `karpenter-<nodeclaim-name>` already exists, but Karpenter cannot confirm that it launched this VM for the NodeClaim. Karpenter labels each VM it launches with the NodeClaim UID in the GCE label `karpenter-k8s-gcp-nodeclaim-uid`, and a VM launched by an earlier release has no such label. This happens when a launch that started before an upgrade is retried after it.
+
+If the existing VM carries the UID of a different NodeClaim, the launch fails with `instance is owned by another NodeClaim` instead. Karpenter does not launch a second VM with the same name.
+
+No action is normally needed. Core Karpenter deletes a NodeClaim that has not launched after five minutes, garbage-collects the leftover VM, and launches the replacement claim's VM. To let the same NodeClaim launch sooner, delete the VM:
+
+1. Find the zone of the VM:
+
+   ```sh
+   gcloud compute instances list --filter="name=karpenter-<nodeclaim-name>" --format="table(name,zone.basename(),labels)"
+   ```
+
+2. Delete the VM:
+
+   ```sh
+   gcloud compute instances delete karpenter-<nodeclaim-name> --zone <zone>
+   ```
+
+Karpenter retries the launch and creates a new, labeled VM for the NodeClaim.
+
+---
+
 ## Zone mismatch errors
 
 Karpenter provisions nodes only in zones configured for your GKE cluster. If a NodePool's `topology.kubernetes.io/zone` requirement specifies zones outside the cluster's configured locations, provisioning fails with an error like:

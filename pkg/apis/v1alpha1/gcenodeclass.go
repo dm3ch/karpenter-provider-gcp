@@ -101,6 +101,7 @@ type GCENodeClassSpec struct {
 	// +kubebuilder:validation:XValidation:message="tag contains a restricted tag matching karpenter.sh/nodepool",rule="self.all(k, k != 'karpenter.sh/nodepool')"
 	// +kubebuilder:validation:XValidation:message="tag contains a restricted tag matching karpenter.sh/nodeclaim",rule="self.all(k, k !='karpenter.sh/nodeclaim')"
 	// +kubebuilder:validation:XValidation:message="tag contains a restricted tag matching karpenter.k8s.gcp/gcenodeclass",rule="self.all(k, k !='karpenter.k8s.gcp/gcenodeclass')"
+	// +kubebuilder:validation:XValidation:message="tag contains a restricted tag matching karpenter.k8s.gcp/nodeclaim-uid",rule="self.all(k, k != 'karpenter.k8s.gcp/nodeclaim-uid' && k != 'karpenter-k8s-gcp-nodeclaim-uid')"
 	// +optional
 	Labels map[string]string `json:"labels,omitempty"`
 	// Metadata contains custom key/value pairs to set as instance metadata.
