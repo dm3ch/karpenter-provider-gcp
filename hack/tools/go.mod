@@ -65,7 +65,6 @@ require (
 	github.com/aymerick/douceur v0.2.0 // indirect
 	github.com/beorn7/perks v1.0.1 // indirect
 	github.com/bep/godartsass/v2 v2.5.0 // indirect
-	github.com/bep/golibsass v1.2.0 // indirect
 	github.com/bep/helpers v0.12.0 // indirect
 	github.com/bits-and-blooms/bitset v1.30.0 // indirect
 	github.com/bwplotka/mdox v0.10.0 // indirect
@@ -145,7 +144,7 @@ require (
 	github.com/gocolly/colly/v2 v2.3.1-0.20260902064301-a210c5b4210f // indirect
 	github.com/godbus/dbus/v5 v5.2.4 // indirect
 	github.com/gohugoio/hashstructure v1.1.0 // indirect
-	github.com/gohugoio/hugo v0.169.0 // indirect
+	github.com/gohugoio/hugo v0.170.0 // indirect
 	github.com/golang-jwt/jwt/v4 v4.5.2 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/golang/protobuf v1.5.4 // indirect
