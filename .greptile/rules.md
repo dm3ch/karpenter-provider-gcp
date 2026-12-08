@@ -25,6 +25,18 @@ Compare types, allowed values, units, defaults, and omitted versus explicit fals
 
 Only flag concrete, avoidable mismatches introduced or materially changed by the PR. Cite the equivalent GKE/Terraform field and reference, suggest the aligned API shape, and account for any documented reason for divergence. Verify that generated CRDs, reference docs, and examples match the chosen API; do not report an already-correct nested field or a justified exception as a violation.
 
+## Fuzz coverage for untrusted-input parsers and verifiers
+
+Criteria, rationale and references live in [proposals/0017-fuzzing.md](../proposals/0017-fuzzing.md); do not restate them in review comments.
+
+Expect a native Go fuzz target (`FuzzXxx(f *testing.F)` in a `fuzz_test.go` or `*_fuzz_test.go` file next to the code) for new or materially changed Go code only when all three hold: untrusted bytes cross a trust boundary, the code has its own parsing or verification logic, and a bug is a vulnerability. Rank by impact: approval and credential-trust decisions first, then hand-written decoders, then policy behind a standard-library parser.
+
+Do not request a target for values already decoded by Kubernetes or GCP client libraries or the API server schema, pure policy or state logic, thin wrappers over a standard-library parser, generated code or `vendor/`. Do not ask for longer fuzzing campaigns or coverage targets, and recommend a target only when no equivalent exists.
+
+Check an existing target for seeds (a valid input and its empty, truncated and corrupted forms) and a stated property that is checked independently of the code under test. When a signature or checksum gate stops mutated bytes from reaching the logic, expect a structure-aware target too. Use `pkg/controllers/csr/fuzz_test.go` as the pattern.
+
+A missing target is medium severity; a target with no stated property or no seeds is low. A minimized crasher belongs under `testdata/fuzz/` as a regression case; treat one in untrusted-input handling as potentially security-sensitive (see `SECURITY.md`).
+
 ## End-to-end coverage opportunities
 
 For new or materially changed user-visible behavior, consider whether an end-to-end test would cover integration risk that unit tests cannot. Recommend one only when the behavior crosses real GKE, GCP, Kubernetes, controller, or node boundaries; has stable observable outcomes; and can be exercised economically in the existing `test/suites` environment.

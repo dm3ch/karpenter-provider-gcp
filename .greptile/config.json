@@ -9,6 +9,14 @@
       "severity": "high"
     },
     {
+      "id": "fuzz-untrusted-input",
+      "rule": "Expect a native Go fuzz target `FuzzXxx(f *testing.F)` next to new or materially changed Go code that parses or verifies untrusted bytes where a bug is a vulnerability (CSR request, signatures and proofs, other requester-supplied data). Apply the criteria, exclusions and severities in the `Fuzz coverage for untrusted-input parsers and verifiers` section of .greptile/rules.md, which links proposals/0017-fuzzing.md. Do not request fuzzing of values already validated by client libraries or the API server, and do not ask for longer fuzzing campaigns.",
+      "scope": [
+        "pkg/controllers/csr/**"
+      ],
+      "severity": "medium"
+    },
+    {
       "id": "provider-boundaries",
       "rule": "Provider changes should respect package ownership: instance owns GCE VM lifecycle, instance labels/tags, scheduling, capacity errors, zone operations, and provider-owned bootstrap policy; nodepooltemplate owns bootstrap source pool/template discovery; gke owns shared GKE cluster facts; pkg/metadata owns pure GKE bootstrap metadata modeling, parsing, typed mutation helpers, and Compute API rendering.",
       "scope": ["pkg/providers/**", "pkg/metadata/**"],

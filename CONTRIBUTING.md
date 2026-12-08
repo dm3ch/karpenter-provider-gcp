@@ -171,6 +171,18 @@ This guides breaks down into two parts
    make run
    ```
 
+### Fuzz tests
+
+Code that decodes or verifies bytes an untrusted party controls, such as the CSR request field and the proofs inside it, has native Go fuzz targets (`func FuzzXxx(f *testing.F)`) in a `fuzz_test.go` or `*_fuzz_test.go` file next to the code. What to fuzz, what a good target looks like and why are in [proposal 0017](proposals/0017-fuzzing.md); `pkg/controllers/csr/fuzz_test.go` is the pattern.
+
+`make ut-test` runs every seed as an ordinary unit test. `make fuzz` explores each target for `FUZZTIME` (15s by default; `FUZZTIME=0` skips) and runs in `make presubmit`; `make fuzz-targets` lists them. The `Fuzz` job in the CI workflow does the same on pull requests, starting from the seeds and the inputs committed under `testdata/fuzz`. To explore one target for longer locally:
+
+```bash
+go test ./pkg/controllers/csr -run '^$' -fuzz '^FuzzParseKubeletClientRequest$' -fuzztime 5m
+```
+
+When fuzzing finds a failure, Go prints the path of the failing input and writes it under `testdata/fuzz/<Target>/`. On a pull request, the `Fuzz` job keeps those files as the `fuzz-crashers` artifact for 7 days, if a crasher was written. Fix the bug and commit that file as a regression case. Workflow logs and artifacts on this public repository are publicly readable. A crasher in untrusted-input handling can be a vulnerability: if it is not yet fixed, do not amplify it in public issues or pull requests; handle it as `SECURITY.md` describes.
+
 ### End-to-end tests
 
 E2e tests run against a real GKE cluster. The cluster is **not** torn down between runs — it is reused across test sessions to save setup time.

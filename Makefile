@@ -27,7 +27,7 @@ PDCSI_NODE_LABELER_CONFIGMAP = deploy/kubernetes/overlays/node-labeler/configmap
 help: ## Display help
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
-presubmit: toolchain verify ci vulncheck ## Run all steps in the developer loop
+presubmit: toolchain verify ci fuzz vulncheck ## Run all steps in the developer loop
 ci: license-check verify-codegen verify-deadcode chart-lint verify-crds ut-test docs-lint ## Steps run in CI (toolchain and lint handled by dedicated workflow steps)
 
 toolchain: ## Install developer toolchain
@@ -130,6 +130,29 @@ license-check: ## Check root-module Go dependency licenses using upstream module
 ut-test: ## Run unit tests
 	go test -race ./pkg/... \
 		-cover -coverprofile=coverage.out -outputdir=.
+
+# Time to explore each fuzz target. `go test` already runs every seed as a unit test;
+# this is the exploration pass. Use FUZZTIME=0 to skip it. It is exported so recipes
+# read it as a shell variable: a value is never spliced into shell syntax.
+FUZZTIME ?= 15s
+export FUZZTIME
+
+fuzz-targets: ## List the Go fuzz targets under pkg/ as "<package dir> <target>"
+	@grep -rHo --include='*_test.go' '^func Fuzz[A-Za-z0-9_]*' pkg | sed -E 's|/[^/:]+:func | |' | sort -u
+
+# Go runs one fuzz target per package per invocation, so each gets its own `go test`.
+# Every target runs even if an earlier one fails, so one run reports all crashers.
+fuzz: ## Explore every Go fuzz target under pkg/ for FUZZTIME each (FUZZTIME=0 skips)
+	@if [ "$$FUZZTIME" = "0" ]; then echo "Fuzzing skipped (FUZZTIME=0)"; exit 0; fi; \
+	list=$$(mktemp); trap 'rm -f "$$list"' EXIT; \
+	$(MAKE) --no-print-directory fuzz-targets > "$$list"; \
+	if [ ! -s "$$list" ]; then echo "No Go fuzz targets found under pkg/" >&2; exit 1; fi; \
+	status=0; \
+	while read -r dir target; do \
+		echo "==> fuzzing $$dir $$target for $$FUZZTIME"; \
+		go test "./$$dir" -run '^$$' -fuzz "^$$target\$$" -fuzztime "$$FUZZTIME" || status=1; \
+	done < "$$list"; \
+	exit $$status
 
 # E2E configuration — names are derived from E2E_PREFIX to stay consistent
 # between the setup script and the test binary.
@@ -255,7 +278,7 @@ codegen: ## Auto generate files based on GCP APIs
 crds: ## Apply CRDs
 	kubectl apply -f charts/karpenter/crds/
 
-.PHONY: help presubmit ci run vulncheck license-check ut-test require-project-id e2e-setup e2e-tests e2e-test e2e-teardown e2e-check-clean e2e-deploy e2e-clean-env coverage update update-pdcsi-compatibility update-pricing verify-codegen verify verify-crds verify-deadcode image apply delete toolchain tidy download docs-lint docs-fix
+.PHONY: help presubmit ci run vulncheck license-check ut-test fuzz fuzz-targets require-project-id e2e-setup e2e-tests e2e-test e2e-teardown e2e-check-clean e2e-deploy e2e-clean-env coverage update update-pdcsi-compatibility update-pricing verify-codegen verify verify-crds verify-deadcode image apply delete toolchain tidy download docs-lint docs-fix
 
 define newline
 

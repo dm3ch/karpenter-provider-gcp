@@ -7,6 +7,7 @@ workflows:
         - 'actions/cache@v6.1.0'
         - 'actions/checkout@v7.0.1'
         - 'actions/setup-go@v7.1.0'
+        - 'actions/upload-artifact@v7.0.2'
         - 'cloudx-io/setup-go@main'
         - 'golangci/golangci-lint-action@v9.3.0'
     '.github/workflows/development-image.yaml':

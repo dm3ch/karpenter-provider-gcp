@@ -69,3 +69,60 @@ jobs:
         with:
           path: ${{ runner.temp }}/golangci-lint
           key: ${{ steps.lint-cache.outputs.cache-primary-key }}
+
+  fuzz:
+    name: Fuzz
+    # Pull requests only: a push to main runs the seeds as unit tests in `make ut-test`.
+    # Deeper fuzzing of main is left to a continuous fuzzing service (proposals/0017-fuzzing.md).
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # Time to explore each fuzz target (see `make fuzz`).
+      FUZZTIME: 20s
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # No build cache: `go test -fuzz` builds every dependency with fuzz instrumentation,
+      # so the cache saved by the presubmit job would never match.
+      - name: Select Go toolchain
+        uses: actions/setup-go@v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Fuzz
+        id: fuzz
+        # Fail the step before the 20m job timeout so crasher upload still runs.
+        timeout-minutes: 15
+        run: make fuzz
+
+      - name: Retain fuzz crashers
+        # Go writes a failing input under testdata/fuzz on the runner; keep it so the
+        # failure can be reproduced and committed as a regression case.
+        if: ${{ failure() && steps.fuzz.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: fuzz-crashers
+          path: pkg/**/testdata/fuzz/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Explain the failure
+        if: ${{ failure() && steps.fuzz.outcome == 'failure' }}
+        run: |
+          cat >> "$GITHUB_STEP_SUMMARY" <<'EOF'
+          ### Fuzzing failed
+
+          The log names the failing target and, if a crasher was written, the
+          file Go saved. If a `fuzz-crashers` artifact was uploaded, download it,
+          copy the file into the package's `testdata/fuzz/<Target>/`, and
+          reproduce it with `go test ./pkg/<package> -run '<Target>/<file>'`.
+          After the fix, commit the file as a regression case.
+
+          Note: workflow logs and artifacts on this public repository are publicly
+          readable. Still avoid amplifying an unfixed crasher in public issues or
+          pull requests, and coordinate the fix as described in SECURITY.md.
+          EOF
