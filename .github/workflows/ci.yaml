@@ -85,21 +85,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # No build cache: `go test -fuzz` builds every dependency with fuzz instrumentation,
+      # so the cache saved by the presubmit job would never match.
       - name: Select Go toolchain
-        id: go-toolchain
         uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
           cache: false
-
-      - name: Restore Go build cache
-        # Reuse the build cache that the presubmit job saves on main; this job never writes it.
-        uses: cloudx-io/setup-go@main
-        with:
-          go-version: "${{ steps.go-toolchain.outputs.go-version }}"
-          cache-key-prefix: presubmit
-          cache-dependency-path: '**/go.*'
-          save: false
 
       - name: Fuzz
         id: fuzz

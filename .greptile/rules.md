@@ -27,24 +27,15 @@ Only flag concrete, avoidable mismatches introduced or materially changed by the
 
 ## Fuzz coverage for untrusted-input parsers and verifiers
 
-Fuzzing is for code where a bug has a security consequence and the input is attacker-shaped. Do not ask for it everywhere. Expect a native Go fuzz target for new or materially changed Go code that meets all three:
+Criteria, rationale and references live in [proposals/0017-fuzzing.md](../proposals/0017-fuzzing.md); do not restate them in review comments.
 
-1. **Untrusted bytes cross a trust boundary.** The CSR `request` field and anything inside it (PEM, DER/ASN.1, JSON, TPM structures), signatures and proofs, and other data supplied by a requester, kubelet or VM.
-2. **The code has its own parsing or verification logic**: hand-written decoding, length or bounds handling, multi-step verification, or policy applied after a standard-library parse.
-3. **A bug is a vulnerability**: a panic, hang or unbounded allocation in the controller, or, more seriously, accepting what must be rejected. The [CNCF handbook](https://tag-security.cncf.io/community/resources/security-fuzzing-handbook/fuzzing-handbook/) calls the second kind a logic bug: an authorization check that returns true for input it should refuse.
+Expect a native Go fuzz target (`FuzzXxx(f *testing.F)` in a `fuzz_test.go` or `*_fuzz_test.go` file next to the code) for new or materially changed Go code only when all three hold: untrusted bytes cross a trust boundary, the code has its own parsing or verification logic, and a bug is a vulnerability. Rank by impact: approval and credential-trust decisions first, then hand-written decoders, then policy behind a standard-library parser.
 
-Rank by impact: first code that decides whether to approve a request or trust a credential, then hand-written decoders, then policy behind a standard-library parser. Out of scope: values already decoded and validated by Kubernetes or GCP client libraries or the API server's schema, pure policy or state logic that table tests cover better, thin wrappers around a standard-library parser with no logic of their own, generated code and `vendor/`.
+Do not request a target for values already decoded by Kubernetes or GCP client libraries or the API server schema, pure policy or state logic, thin wrappers over a standard-library parser, generated code or `vendor/`. Do not ask for longer fuzzing campaigns or coverage targets, and recommend a target only when no equivalent exists.
 
-A good target is a `FuzzXxx(f *testing.F)` function in a `fuzz_test.go` or `*_fuzz_test.go` file next to the code. It is narrow (one parser or verifier, not several), fast, deterministic and offline, and does not depend on global state. It needs seeds for a valid input and its empty, truncated and corrupted forms, and it asserts a stated property: arbitrary input never panics, a rejected input yields no result, and an accepted input satisfies the invariant the caller relies on, checked independently of the code under test. When a signature or checksum gate stops mutated bytes from reaching the logic worth exploring, add a structure-aware target that fuzzes the fields and signs or encodes the input itself, as `FuzzParseKubeletClientRequestFields` does. `go test` runs every seed as an ordinary unit test and `make fuzz` (the CI `Fuzz` job on pull requests) explores each target for a bounded time. Use `pkg/controllers/csr/fuzz_test.go` as the pattern.
+Check an existing target for seeds (a valid input and its empty, truncated and corrupted forms) and a stated property that is checked independently of the code under test. When a signature or checksum gate stops mutated bytes from reaching the logic, expect a structure-aware target too. Use `pkg/controllers/csr/fuzz_test.go` as the pattern.
 
-Recommend a target only when no equivalent exists. Do not ask for longer fuzzing campaigns, coverage targets, or fuzzing of refactors that leave parsing unchanged. Treat a missing target as a medium-severity gap, and a target with no stated property or no seeds as a low-severity one. When fuzzing finds a crasher, expect the minimized input committed under `testdata/fuzz/` as a regression case, and treat a crasher in untrusted-input handling as potentially security-sensitive (see `SECURITY.md`).
-
-References for what to fuzz and how:
-
-- [Go fuzzing](https://go.dev/doc/security/fuzz/): target requirements, seed corpus, `testdata/fuzz` regression files.
-- [CNCF TAG Security fuzzing handbook](https://tag-security.cncf.io/community/resources/security-fuzzing-handbook/fuzzing-handbook/): panic versus logic bugs, structured Go fuzzing, continuous fuzzing and crash management.
-- [OSS-Fuzz ideal integration](https://google.github.io/oss-fuzz/advanced-topics/ideal-integration/) and [what makes a good fuzz target](https://github.com/google/fuzzing/blob/master/docs/good-fuzz-target.md): targets live with the code and run in regression testing; narrow, fast, deterministic targets.
-- [OpenSSF Scorecard Fuzzing check](https://github.com/ossf/scorecard/blob/main/docs/checks.md#fuzzing) and the [OpenSSF Best Practices criteria](https://github.com/ossf/best-practices-badge/blob/main/docs/criteria.md) (dynamic analysis): what the project is measured against.
+A missing target is medium severity; a target with no stated property or no seeds is low. A minimized crasher belongs under `testdata/fuzz/` as a regression case; treat one in untrusted-input handling as potentially security-sensitive (see `SECURITY.md`).
 
 ## End-to-end coverage opportunities
 
