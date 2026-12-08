@@ -53,7 +53,7 @@ var _ = Describe("NodeRepair", Label("suite:repair"), func() {
 			runRepairTest(ctx, environment.TestCase{
 				CapacityType:        karpv1.CapacityTypeOnDemand,
 				Arch:                karpv1.ArchitectureAmd64,
-				Families:            []string{"n2"},
+				InstanceTypes:       []string{"n2-standard-2"},
 				ConsolidationPolicy: "WhenEmpty",
 				DisruptionBudgets:   []map[string]any{{"nodes": "0"}},
 			})

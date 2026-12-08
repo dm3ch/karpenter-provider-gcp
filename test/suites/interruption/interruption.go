@@ -53,9 +53,9 @@ var _ = Describe("Interruption", Label("suite:interruption"), func() {
 
 		env.CreateNodeClass(ctx, name, gcpv1alpha1.ImageFamilyContainerOptimizedOS)
 		env.CreateNodePool(ctx, name, name, environment.TestCase{
-			CapacityType: karpv1.CapacityTypeSpot,
-			Arch:         karpv1.ArchitectureAmd64,
-			Families:     []string{"n2"},
+			CapacityType:  karpv1.CapacityTypeSpot,
+			Arch:          karpv1.ArchitectureAmd64,
+			InstanceTypes: []string{"n2-standard-2"},
 		})
 		env.CreateDeployment(ctx, name, name, name, karpv1.ArchitectureAmd64)
 
