@@ -926,6 +926,19 @@ func randomZone(zones []string) string {
 	return zones[randomIndex.Int64()]
 }
 
+// zonesWithOffering returns the zones that have an offering of the given
+// capacity type for the instance type which is compatible with the requirements.
+func zonesWithOffering(zones []string, capacityType string, reqs scheduling.Requirements, offerings cloudprovider.Offerings) []string {
+	return lo.Filter(zones, func(zone string, _ int) bool {
+		return lo.ContainsBy(offerings, func(o *cloudprovider.Offering) bool {
+			return o.Available &&
+				o.Requirements.Get(corev1.LabelTopologyZone).Has(zone) &&
+				o.Requirements.Get(karpv1.CapacityTypeLabelKey).Has(capacityType) &&
+				reqs.Compatible(o.Requirements, scheduling.AllowUndefinedWellKnownLabels) == nil
+		})
+	})
+}
+
 func cheapestCompatibleZone(zones []string, reqs scheduling.Requirements, offerings cloudprovider.Offerings) string {
 	cheapestZone := ""
 	cheapestPrice := math.MaxFloat64
@@ -976,9 +989,17 @@ func (p *DefaultProvider) selectZone(ctx context.Context, nodeClaim *karpv1.Node
 			fmt.Errorf("all zones exhausted for instance type %s", instanceType.Name))
 	}
 
-	// For on-demand, randomly select a zone from those that satisfy the requirement,
-	// to spread load while still honoring topology constraints.
+	// For on-demand, randomly select a zone from those that satisfy the requirement
+	// and actually offer this machine type, to spread load while still honoring
+	// topology constraints. The cluster zones alone are not enough: a machine type
+	// such as t2a is only sold in some zones, and picking another one makes GCE
+	// reject the launch with a non-capacity 400 that costs a full retry.
 	if capacityType == karpv1.CapacityTypeOnDemand {
+		zones = zonesWithOffering(zones, capacityType, reqs, instanceType.Offerings)
+		if len(zones) == 0 {
+			return "", cloudprovider.NewInsufficientCapacityError(
+				fmt.Errorf("instance type %s has no available %s offering in the requested zones", instanceType.Name, capacityType))
+		}
 		return randomZone(zones), nil
 	}
 	// else for spot, choose the cheapest zone

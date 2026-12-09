@@ -801,6 +801,67 @@ func TestSelectZone_OnDemandHonorsTopologyRequirement(t *testing.T) {
 	require.Equal(t, "europe-west4-b", zone)
 }
 
+func TestSelectZone_OnDemandOnlyPicksZonesOfferingTheMachineType(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	p := &DefaultProvider{
+		gkeProvider: &fakeGKEProvider{
+			zones: []string{"europe-west4-a", "europe-west4-b", "europe-west4-c"},
+		},
+		unavailableOfferings: unavailableofferings.NewUnavailableOfferings(),
+	}
+	// The machine type is not sold in zone c, as for t2a, but zone c is a cluster zone.
+	instanceType := &cloudprovider.InstanceType{
+		Name: "t2a-standard-1",
+		Offerings: cloudprovider.Offerings{
+			{Available: true, Requirements: scheduling.NewRequirements(
+				scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand),
+				scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "europe-west4-a"),
+			)},
+			{Available: true, Requirements: scheduling.NewRequirements(
+				scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand),
+				scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "europe-west4-b"),
+			)},
+			// Spot is offered in zone c, which must not make it a valid on-demand zone.
+			{Available: true, Requirements: scheduling.NewRequirements(
+				scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeSpot),
+				scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "europe-west4-c"),
+			)},
+		},
+	}
+
+	for range 50 {
+		zone, err := p.selectZone(ctx, &karpv1.NodeClaim{}, instanceType, karpv1.CapacityTypeOnDemand)
+		require.NoError(t, err)
+		require.Contains(t, []string{"europe-west4-a", "europe-west4-b"}, zone)
+	}
+}
+
+func TestSelectZone_OnDemandReturnsICEWhenNoZoneOffersTheMachineType(t *testing.T) {
+	t.Parallel()
+
+	p := &DefaultProvider{
+		gkeProvider: &fakeGKEProvider{
+			zones: []string{"europe-west4-a", "europe-west4-c"},
+		},
+		unavailableOfferings: unavailableofferings.NewUnavailableOfferings(),
+	}
+	instanceType := &cloudprovider.InstanceType{
+		Name: "t2a-standard-1",
+		Offerings: cloudprovider.Offerings{
+			{Available: true, Requirements: scheduling.NewRequirements(
+				scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand),
+				scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "europe-west4-b"),
+			)},
+		},
+	}
+
+	_, err := p.selectZone(context.Background(), &karpv1.NodeClaim{}, instanceType, karpv1.CapacityTypeOnDemand)
+	require.Error(t, err)
+	require.True(t, cloudprovider.IsInsufficientCapacityError(err))
+}
+
 func TestSelectZone_FailsWhenNoZonesMatchRequirement(t *testing.T) {
 	t.Parallel()
 
