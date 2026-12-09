@@ -946,6 +946,13 @@ func cheapestCompatibleZone(zones []string, reqs scheduling.Requirements, offeri
 	return cheapestZone
 }
 
+func hasOffering(offerings cloudprovider.Offerings, zone, capacityType string) bool {
+	return lo.ContainsBy(offerings, func(o *cloudprovider.Offering) bool {
+		return o.Requirements.Get(corev1.LabelTopologyZone).Has(zone) &&
+			o.Requirements.Get(karpv1.CapacityTypeLabelKey).Has(capacityType)
+	})
+}
+
 func (p *DefaultProvider) selectZone(ctx context.Context, nodeClaim *karpv1.NodeClaim,
 	instanceType *cloudprovider.InstanceType, capacityType string,
 ) (string, error) {
@@ -974,6 +981,15 @@ func (p *DefaultProvider) selectZone(ctx context.Context, nodeClaim *karpv1.Node
 	if len(zones) == 0 {
 		return "", cloudprovider.NewInsufficientCapacityError(
 			fmt.Errorf("all zones exhausted for instance type %s", instanceType.Name))
+	}
+
+	// A cluster location can lack this machine type, in which case it has no offering there.
+	zones = lo.Filter(zones, func(z string, _ int) bool {
+		return hasOffering(instanceType.Offerings, z, capacityType)
+	})
+	if len(zones) == 0 {
+		return "", cloudprovider.NewInsufficientCapacityError(
+			fmt.Errorf("instance type %s has no %s offering in the eligible zones", instanceType.Name, capacityType))
 	}
 
 	// For on-demand, randomly select a zone from those that satisfy the requirement,
