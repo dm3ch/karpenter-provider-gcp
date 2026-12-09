@@ -16,6 +16,11 @@ limitations under the License.
 
 package metadata
 
+import (
+	"fmt"
+	"regexp"
+)
+
 // BootstrapRelease is a complete set of core release artifacts supplied by the
 // provider. It deliberately does not model inherited installables or cluster
 // policy, and resolving its values does not belong in this package.
@@ -48,4 +53,25 @@ func (m *InstanceMetadata) SetBootstrapRelease(release BootstrapRelease) {
 	m.SetKubeEnvEntry("SERVER_BINARY_TAR_HASH", release.ServerBinaryHash)
 	m.SetKubeEnvEntry("KUBE_MANIFESTS_TAR_URL", release.ManifestsURL)
 	m.SetKubeEnvEntry("KUBE_MANIFESTS_TAR_HASH", release.ManifestsHash)
+}
+
+// reservedMemoryEnvArg matches the memory floor GKE renders into the
+// gke-node-internal-config container arguments of RENDERED_INSTALLABLES, e.g.
+// "--env=MEMORY_RESERVED_MB=1819". The node image applies it as memory.min on
+// system.slice, so unreclaimable memory is held back from every other cgroup.
+var reservedMemoryEnvArg = regexp.MustCompile(`(--env=MEMORY_RESERVED_MB=)[0-9]+`)
+
+// SetReservedMemoryMiB replaces the memory floor GKE rendered for the source
+// node pool's machine type with the value for the node being created. Source
+// templates only carry the value of the pool they were rendered for, so keeping
+// it would hold back e.g. 1819MiB on a 2GiB node and OOM it at boot. Templates
+// rendered without the argument are left unchanged, as is the rest of the
+// installables payload.
+func (m *InstanceMetadata) SetReservedMemoryMiB(mib int64) {
+	installables, ok := m.GetKubeEnvEntry("RENDERED_INSTALLABLES")
+	if !ok {
+		return
+	}
+	m.SetKubeEnvEntry("RENDERED_INSTALLABLES",
+		reservedMemoryEnvArg.ReplaceAllString(installables, fmt.Sprintf("${1}%d", mib)))
 }

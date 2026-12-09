@@ -23,6 +23,7 @@ import (
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubeletconfig "k8s.io/kubelet/config/v1beta1"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
@@ -209,6 +210,17 @@ func patchGPUSharingKubeEnv(target *metadata.InstanceMetadata, nodeClass *v1alph
 	target.SetKubeEnvEntry("GPU_SHARING_STRATEGY", sharing.Strategy.GKEValue())
 	target.SetKubeEnvEntry("MAX_SHARED_CLIENTS_PER_GPU", clients)
 	target.SetKubeEnvEntry("MAX_TIME_SHARED_CLIENTS_PER_GPU", clients)
+}
+
+// patchReservedMemoryInstallable sizes the node image's system.slice memory
+// floor like GKE does for a native pool: to the node's own kube-reserved memory
+// rather than the value rendered for the source pool's machine type.
+func patchReservedMemoryInstallable(target *metadata.InstanceMetadata, kubeReservedMemory string) {
+	reserved, err := resource.ParseQuantity(kubeReservedMemory)
+	if err != nil {
+		return
+	}
+	target.SetReservedMemoryMiB(reserved.Value() / (1024 * 1024))
 }
 
 func applyInstanceTypeKubeReserved(config *kubeletconfig.KubeletConfiguration, instanceType *cloudprovider.InstanceType) {

@@ -77,3 +77,31 @@ func TestBootstrapReleaseReplacesSourceArtifactsWithoutChangingContext(t *testin
 		})
 	}
 }
+
+func TestSetReservedMemoryMiBReplacesOnlyTheRenderedFloor(t *testing.T) {
+	const installables = `'{"gke-node-internal-config":{"gke-node-internal-config":{"run":{"ctrArgs":["--env=MEMORY_RESERVED_MB=1819","--env=OTHER=1819","--env=MACHINE_TYPE=n2-standard-2"]}}}}'`
+	model, err := FromSourceTemplate(&compute.Metadata{Items: []*compute.MetadataItems{
+		{Key: KubeEnvKey, Value: lo.ToPtr("CA_CERT: fixture-ca\nRENDERED_INSTALLABLES: " + installables + "\nCONTAINER_RUNTIME: containerd\n")},
+	}})
+	require.NoError(t, err)
+
+	model.SetReservedMemoryMiB(512)
+
+	got, ok := model.GetKubeEnvEntry("RENDERED_INSTALLABLES")
+	require.True(t, ok)
+	require.Equal(t, `'{"gke-node-internal-config":{"gke-node-internal-config":{"run":{"ctrArgs":["--env=MEMORY_RESERVED_MB=512","--env=OTHER=1819","--env=MACHINE_TYPE=n2-standard-2"]}}}}'`, got)
+}
+
+func TestSetReservedMemoryMiBLeavesTemplatesWithoutTheFloorUnchanged(t *testing.T) {
+	const installables = `'{"gke-node-internal-config":{"gke-node-internal-config":{"run":{"ctrArgs":["--env=MACHINE_TYPE=n2-standard-2"]}}}}'`
+	model, err := FromSourceTemplate(&compute.Metadata{Items: []*compute.MetadataItems{
+		{Key: KubeEnvKey, Value: lo.ToPtr("RENDERED_INSTALLABLES: " + installables)},
+	}})
+	require.NoError(t, err)
+
+	model.SetReservedMemoryMiB(512)
+
+	got, ok := model.GetKubeEnvEntry("RENDERED_INSTALLABLES")
+	require.True(t, ok)
+	require.Equal(t, installables, got)
+}

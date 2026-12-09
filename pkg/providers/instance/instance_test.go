@@ -674,6 +674,46 @@ func TestSetupInstanceMetadata_RebuildsLabelsAndTaintsFromTarget(t *testing.T) {
 	require.Equal(t, 1, strings.Count(kubeEnv, "--register-with-taints="))
 }
 
+func TestSetupInstanceMetadata_SizesSystemMemoryFloorForTheTargetMachineType(t *testing.T) {
+	// The template pool is n2-standard-2, so GKE rendered its 1819MiB floor.
+	const installables = `'{"gke-node-internal-config":{"gke-node-internal-config":{"run":{"ctrArgs":["--env=MEMORY_RESERVED_MB=1819"]}}}}'`
+	source := func() *compute.Metadata {
+		return &compute.Metadata{Items: []*compute.MetadataItems{
+			{Key: "kube-env", Value: ptr.To(requiredSourceKubeEnv + "RENDERED_INSTALLABLES: " + installables + "\nKUBELET_ARGS: --v=2\n")},
+			{Key: "kubelet-config", Value: ptr.To("maxPods: 110\n")},
+		}}
+	}
+	// n2-highcpu-2: GKE reserves 512MiB for a 2GiB node.
+	instanceType := &cloudprovider.InstanceType{
+		Name:         "n2-highcpu-2",
+		Requirements: scheduling.NewRequirements(scheduling.NewRequirement(corev1.LabelArchStable, corev1.NodeSelectorOpIn, "amd64")),
+		Overhead:     &cloudprovider.InstanceTypeOverhead{KubeReserved: corev1.ResourceList{corev1.ResourceMemory: resource.MustParse("512Mi")}},
+	}
+
+	for _, test := range []struct {
+		name      string
+		nodeClass *v1alpha1.GCENodeClass
+		want      string
+	}{
+		{"machine type default", &v1alpha1.GCENodeClass{}, "--env=MEMORY_RESERVED_MB=512"},
+		{"NodeClass kubeReserved override", &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{KubeletConfiguration: &v1alpha1.KubeletConfiguration{
+			KubeReserved: map[string]v1alpha1.KubeletQuantity{"memory": "1Gi"},
+		}}}, "--env=MEMORY_RESERVED_MB=1024"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			p := &DefaultProvider{}
+			patched, err := p.setupInstanceMetadata(context.Background(), source(), test.nodeClass, instanceType, &karpv1.NodeClaim{}, "europe-west4-c", karpv1.CapacityTypeOnDemand, false, 0, 0, testLaunchImage(test.nodeClass).Bootstrap)
+			require.NoError(t, err)
+
+			computeMetadata, err := patched.ToComputeMetadata()
+			require.NoError(t, err)
+			kubeEnv := metadataValue(computeMetadata, "kube-env")
+			require.Contains(t, kubeEnv, test.want)
+			require.NotContains(t, kubeEnv, "MEMORY_RESERVED_MB=1819")
+		})
+	}
+}
+
 func TestDelete_ReturnsNotFoundWhenInstanceMissing(t *testing.T) {
 	t.Parallel()
 
