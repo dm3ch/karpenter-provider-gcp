@@ -463,7 +463,7 @@ func lastPathSegment(value string) string {
 	return value
 }
 
-func (p *DefaultProvider) adoptExistingInstance(ctx context.Context, existingInstance *compute.Instance, nodeClaim *karpv1.NodeClaim, capacityType string) *Instance {
+func (p *DefaultProvider) adoptExistingInstance(ctx context.Context, existingInstance *compute.Instance, numericID uint64, capacityType string) *Instance {
 	zone := lastPathSegment(existingInstance.Zone)
 	machineType := lastPathSegment(existingInstance.MachineType)
 
@@ -471,7 +471,7 @@ func (p *DefaultProvider) adoptExistingInstance(ctx context.Context, existingIns
 	return &Instance{
 		InstanceID:   existingInstance.Name,
 		Name:         existingInstance.Name,
-		NumericID:    launchedNumericID(existingInstance, nodeClaim),
+		NumericID:    numericID,
 		Type:         machineType,
 		Location:     zone,
 		ProjectID:    p.projectID,
@@ -507,36 +507,11 @@ func (p *DefaultProvider) Adopt(ctx context.Context, nodeClaim *karpv1.NodeClaim
 	if err != nil || existing == nil {
 		return nil, err
 	}
-	if err := checkInstanceOwnership(existing, nodeClaim); err != nil {
+	numericID, err := ownedNumericID(existing, nodeClaim)
+	if err != nil {
 		return nil, err
 	}
-	return p.adoptExistingInstance(ctx, existing, nodeClaim, resolveCapacityType(existing.Scheduling)), nil
-}
-
-// ErrInstanceOwnershipConflict reports a same-named VM that belongs to another
-// NodeClaim. Launching a second VM for the name would create a duplicate.
-var ErrInstanceOwnershipConflict = errors.New("instance is owned by another NodeClaim")
-
-// checkInstanceOwnership rejects a same-named VM that was launched for a
-// different NodeClaim UID. VMs launched before the ownership label existed carry
-// no UID, so they remain adoptable by name as before.
-func checkInstanceOwnership(instance *compute.Instance, nodeClaim *karpv1.NodeClaim) error {
-	uid := instance.Labels[utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey)]
-	if uid == "" || uid == string(nodeClaim.UID) {
-		return nil
-	}
-	return fmt.Errorf("%w: instance %q belongs to NodeClaim UID %q, not %q", ErrInstanceOwnershipConflict, instance.Name, uid, nodeClaim.UID)
-}
-
-// launchedNumericID returns the VM's numeric instance ID only when the VM
-// carries this NodeClaim's ownership label. A name-only association is not
-// enough to record an incarnation that later checks can rely on.
-func launchedNumericID(instance *compute.Instance, nodeClaim *karpv1.NodeClaim) uint64 {
-	uid := string(nodeClaim.UID)
-	if uid == "" || instance.Labels[utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey)] != uid {
-		return 0
-	}
-	return instance.Id
+	return p.adoptExistingInstance(ctx, existing, numericID, resolveCapacityType(existing.Scheduling)), nil
 }
 
 func (p *DefaultProvider) Create(ctx context.Context, nodeClass *v1alpha1.GCENodeClass, nodeClaim *karpv1.NodeClaim, instanceTypes []*cloudprovider.InstanceType) (*Instance, error) {
@@ -653,10 +628,14 @@ func (p *DefaultProvider) createWithCapacityType(ctx context.Context, nodeClass 
 			"zone", zone, "projectID", p.projectID, "region", p.region, "providerID", instance.Name, "providerID", instance.Name,
 			"Labels", instance.Labels, "Tags", instance.Tags, "Status", instance.Status)
 
+		numericID, err := ownedNumericID(instance, nodeClaim)
+		if err != nil {
+			return nil, nil, err
+		}
 		created := &Instance{
 			InstanceID: instance.Name,
 			Name:       instance.Name,
-			NumericID:  launchedNumericID(instance, nodeClaim),
+			NumericID:  numericID,
 			// Refer to https://github.com/karpenter-gcp/karpenter-provider-gcp/pull/45#discussion_r2115586327
 			// In this develop period, we are using a static instance type to avoid high cost of creating a new instance type for each node claim.
 			// Type:         instanceType.Name,
@@ -730,7 +709,7 @@ func (p *DefaultProvider) getOrCreateInstance(ctx context.Context, nodeClaim *ka
 			return nil, "", false, fmt.Errorf("failed to check if instance exists: %w", err)
 		}
 		if exists {
-			if err := checkInstanceOwnership(existing, nodeClaim); err != nil {
+			if _, err := ownedNumericID(existing, nodeClaim); err != nil {
 				return nil, "", false, err
 			}
 			if candidate != zone {
@@ -824,7 +803,7 @@ func (p *DefaultProvider) insertInstance(ctx context.Context, nodeClaim *karpv1.
 				result.targetID = op.TargetId
 			}
 			if result.targetID == 0 {
-				err = p.readCreatedInstanceID(ctx, nodeClaim, zone, instance.Name, &result)
+				result.targetID, err = p.readCreatedInstanceID(ctx, nodeClaim, zone, instance.Name)
 				result.failureMessage = "failed to read the created instance: the VM incarnation is unknown"
 			}
 		}
@@ -833,25 +812,6 @@ func (p *DefaultProvider) insertInstance(ctx context.Context, nodeClaim *karpv1.
 		result.insufficientCapacity = false
 	}
 	return result, err
-}
-
-// readCreatedInstanceID reads the numeric instance ID of a VM whose insert
-// operations did not report one. The fetched VM must carry this NodeClaim's
-// ownership label, because a same-named replacement must never supply the
-// incarnation that later checks rely on.
-func (p *DefaultProvider) readCreatedInstanceID(ctx context.Context, nodeClaim *karpv1.NodeClaim, zone, name string, result *instanceInsertResult) error {
-	created, err := p.computeService.Instances.Get(p.projectID, zone, name).Context(ctx).Do()
-	if err != nil {
-		return fmt.Errorf("reading the created instance: %w", err)
-	}
-	if err := checkInstanceOwnership(created, nodeClaim); err != nil {
-		return fmt.Errorf("reading the created instance: %w", err)
-	}
-	if created.Id == 0 || launchedNumericID(created, nodeClaim) == 0 {
-		return fmt.Errorf("created instance %q has no numeric instance ID owned by NodeClaim %q", name, nodeClaim.Name)
-	}
-	result.targetID = created.Id
-	return nil
 }
 
 func handleResourceNotReadyError(err error, retryable bool) (bool, error) {

@@ -72,14 +72,13 @@ func TestInstanceIncarnationOwnership(t *testing.T) {
 			t.Parallel()
 			vm := &compute.Instance{Name: "karpenter-claim", Id: 999, Labels: tt.labels}
 
-			err := checkInstanceOwnership(vm, tt.claim)
+			id, err := ownedNumericID(vm, tt.claim)
 			if tt.wantConflict {
 				require.ErrorIs(t, err, ErrInstanceOwnershipConflict, "a VM owned by another NodeClaim must not be adopted")
 				return
 			}
 			require.NoError(t, err)
-			adopted := (&DefaultProvider{}).adoptExistingInstance(context.Background(), vm, tt.claim, "on-demand")
-			require.Equal(t, tt.wantID, adopted.NumericID, "only a VM that carries the claim's own UID supplies a trusted incarnation")
+			require.Equal(t, tt.wantID, id, "only a VM that carries the claim's own UID supplies a trusted incarnation")
 		})
 	}
 }

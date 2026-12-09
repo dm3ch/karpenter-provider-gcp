@@ -906,7 +906,9 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 	nodeClaim := &karpv1.NodeClaim{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "claim-uid"}}
 	gceInstance.Labels[utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey)] = string(nodeClaim.UID)
 
-	result := p.adoptExistingInstance(ctx, gceInstance, nodeClaim, karpv1.CapacityTypeSpot)
+	numericID, err := ownedNumericID(gceInstance, nodeClaim)
+	require.NoError(t, err)
+	result := p.adoptExistingInstance(ctx, gceInstance, numericID, karpv1.CapacityTypeSpot)
 
 	require.Equal(t, "karpenter-test-node", result.InstanceID)
 	require.Equal(t, uint64(4567), result.NumericID, "the adopted VM incarnation must be recorded")
@@ -943,7 +945,7 @@ func TestAdoptExistingInstance_UsesActualStatusNotProvisioning(t *testing.T) {
 				Status:            status,
 				CreationTimestamp: "2025-10-31T11:09:17Z",
 			}
-			result := p.adoptExistingInstance(ctx, gceInstance, &karpv1.NodeClaim{}, karpv1.CapacityTypeOnDemand)
+			result := p.adoptExistingInstance(ctx, gceInstance, 0, karpv1.CapacityTypeOnDemand)
 			require.Equal(t, status, result.Status)
 		})
 	}
