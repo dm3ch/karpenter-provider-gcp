@@ -18,6 +18,8 @@ package instance
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,8 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/compute/v1"
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubeletconfig "k8s.io/kubelet/config/v1beta1"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
@@ -536,6 +540,171 @@ func TestBuildInstance_KeepsSourceGCFSDCacheWithoutMachineMemory(t *testing.T) {
 	kubeEnv := buildGCFSDInstanceKubeEnv(t, "GCFSD_CACHE_SIZE_MIB: \"72\"\n", nil)
 
 	require.Contains(t, kubeEnv, `GCFSD_CACHE_SIZE_MIB: "72"`)
+}
+
+// sourcePoolInstallables has the layout of the RENDERED_INSTALLABLES kube-env
+// entry in a GKE 1.37 n2-standard-2 node pool template: a single-quoted YAML
+// scalar holding JSON, folded onto indented lines, with the machine-sized
+// arguments on a continuation line.
+const sourcePoolInstallables = `RENDERED_INSTALLABLES: '{"advanceddatapath":{"cilium-cni":{"kind":"container","run":{"ctrArgs":["--net-host"],"containerArgs":["bash","-uexc","[[
+  -f /host/opt/cni/bin/cilium-cni ]] \u0026\u0026 exit 0\n\n/install-plugin.sh\n"]}}},"gke-node-internal-config":{"gke-node-internal-config":{"kind":"container","version":"v1.37.3-gke.0","run":{"ctrArgs":["--mount=type=bind,src=/,dst=/host,options=rbind","--env=EXTRA_POD_SYSCTL={\"net.ipv6.conf.all.disable_ipv6\":\"1\"}","--env=MACHINE_TYPE=n2-standard-2","--env=MEMORY_RESERVED_MB=1819","--env=NODE_CONFIG_ENABLE_PTP_KVM_TIME_SYNC=false","--privileged","--net-host"]}}}}'
+`
+
+// nodeInternalConfigArgs reads the rendered entry the way the node does, as a
+// YAML scalar holding JSON, and returns the gke-node-internal-config arguments.
+func nodeInternalConfigArgs(t *testing.T, instance *compute.Instance) []string {
+	t.Helper()
+	_, entry, ok := strings.Cut("\n"+kubeEnvFrom(t, instance), "\nRENDERED_INSTALLABLES: ")
+	require.True(t, ok)
+	lines := strings.Split(entry, "\n")
+	end := 1
+	for end < len(lines) && strings.HasPrefix(lines[end], " ") {
+		end++
+	}
+	var kubeEnv map[string]string
+	require.NoError(t, yaml.Unmarshal([]byte("RENDERED_INSTALLABLES: "+strings.Join(lines[:end], "\n")), &kubeEnv))
+	var installables map[string]map[string]struct {
+		Run struct {
+			CtrArgs []string `json:"ctrArgs"`
+		} `json:"run"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(kubeEnv["RENDERED_INSTALLABLES"]), &installables))
+	return installables["gke-node-internal-config"]["gke-node-internal-config"].Run.CtrArgs
+}
+
+func buildInstallablesInstance(t *testing.T, installables string, nodeClass *v1alpha1.GCENodeClass, machineType, kubeReservedMemory string) *compute.Instance {
+	t.Helper()
+	instanceType := makeNonGPUIT()
+	instanceType.Name = machineType
+	instanceType.Overhead.KubeReserved = corev1.ResourceList{corev1.ResourceMemory: resource.MustParse(kubeReservedMemory)}
+	sourceMetadata := computeMetadataValues(map[string]string{
+		metadata.KubeLabelsKey:    "max-pods-per-node=110,max-pods=110",
+		metadata.KubeEnvKey:       requiredSourceKubeEnv + installables + "KUBELET_ARGS: --max-pods=110 --node-labels=max-pods-per-node=110,max-pods=110\n",
+		metadata.KubeletConfigKey: "kubeReserved:\n  cpu: 70m\n  memory: 1819Mi\n",
+	})
+
+	instance, err := makeProvider().buildInstance(
+		context.Background(),
+		spotOrOnDemandNodeClaim(), nodeClass, instanceType, sourceMetadata,
+		makeCluster("projects/p/global/networks/my-vpc", "regions/us-central1/subnetworks/my-subnet", "pods", false),
+		"us-central1-a", "karpenter-installables-test",
+		karpv1.CapacityTypeOnDemand, nil, 0, "pods", testLaunchImage(nodeClass),
+	)
+	require.NoError(t, err)
+	return instance
+}
+
+// GKE sets memory.min on system.slice to MEMORY_RESERVED_MB. A node keeps
+// working only when that is the kubeReserved memory of its own kubelet: the
+// 1819 MiB of an 8 GiB source pool leaves a 2 GiB node with no reclaimable
+// memory, and it runs out of memory before it registers.
+func TestBuildInstance_SizesInstallableMemoryReservationForNode(t *testing.T) {
+	for name, tc := range map[string]struct {
+		nodeClass          *v1alpha1.GCENodeClass
+		machineType        string
+		kubeReservedMemory string
+		wantReservedMiB    int64
+	}{
+		"machine smaller than the source pool": {
+			nodeClass:          &v1alpha1.GCENodeClass{},
+			machineType:        "n2-highcpu-2",
+			kubeReservedMemory: "512Mi",
+			wantReservedMiB:    512,
+		},
+		"machine larger than the source pool": {
+			nodeClass:          &v1alpha1.GCENodeClass{},
+			machineType:        "n2-standard-8",
+			kubeReservedMemory: "3645Mi",
+			wantReservedMiB:    3645,
+		},
+		"node class kubeReserved replaces the instance type reservation": {
+			nodeClass: &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{KubeletConfiguration: &v1alpha1.KubeletConfiguration{
+				KubeReserved: map[string]v1alpha1.KubeletQuantity{"memory": "1Gi"},
+			}}},
+			machineType:        "n2-highcpu-2",
+			kubeReservedMemory: "512Mi",
+			wantReservedMiB:    1024,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			instance := buildInstallablesInstance(t, sourcePoolInstallables, tc.nodeClass, tc.machineType, tc.kubeReservedMemory)
+
+			// Only the two arguments change; every other byte of the entry,
+			// line folding included, reaches the node as the source pool wrote it.
+			want := strings.NewReplacer(
+				"--env=MEMORY_RESERVED_MB=1819", fmt.Sprintf("--env=MEMORY_RESERVED_MB=%d", tc.wantReservedMiB),
+				"--env=MACHINE_TYPE=n2-standard-2", "--env=MACHINE_TYPE="+tc.machineType,
+			).Replace(sourcePoolInstallables)
+			require.Contains(t, kubeEnvFrom(t, instance)+"\n", want)
+			args := nodeInternalConfigArgs(t, instance)
+			require.Contains(t, args, fmt.Sprintf("--env=MEMORY_RESERVED_MB=%d", tc.wantReservedMiB))
+			require.Contains(t, args, "--env=MACHINE_TYPE="+tc.machineType)
+
+			kubelet := decodeKubeletConfig(t, metadataValue(instance.Metadata, metadata.KubeletConfigKey))
+			kubeReserved := resource.MustParse(kubelet.KubeReserved["memory"])
+			require.Equal(t, tc.wantReservedMiB, kubeReserved.Value()/(1024*1024),
+				"memory.min must equal the memory the kubelet withholds from pods")
+		})
+	}
+}
+
+// GKE versions that do not set memory.min render no MEMORY_RESERVED_MB.
+func TestBuildInstance_KeepsInstallablesWithoutMachineSizedArgs(t *testing.T) {
+	installables := strings.NewReplacer(
+		`"--env=MACHINE_TYPE=n2-standard-2",`, "",
+		`"--env=MEMORY_RESERVED_MB=1819",`, "",
+	).Replace(sourcePoolInstallables)
+
+	instance := buildInstallablesInstance(t, installables, &v1alpha1.GCENodeClass{}, "n2-highcpu-2", "512Mi")
+
+	require.Contains(t, kubeEnvFrom(t, instance)+"\n", installables)
+}
+
+// The installable applies TPU sysctls by MACHINE_TYPE, so it names the launched
+// machine also when the source pool renders no MEMORY_RESERVED_MB.
+func TestBuildInstance_SetsInstallableMachineTypeWithoutMemoryReservation(t *testing.T) {
+	installables := strings.Replace(sourcePoolInstallables, `"--env=MEMORY_RESERVED_MB=1819",`, "", 1)
+
+	instance := buildInstallablesInstance(t, installables, &v1alpha1.GCENodeClass{}, "n2-highcpu-2", "512Mi")
+
+	args := nodeInternalConfigArgs(t, instance)
+	require.Contains(t, args, "--env=MACHINE_TYPE=n2-highcpu-2")
+	require.NotContains(t, strings.Join(args, " "), "MEMORY_RESERVED_MB")
+}
+
+// Only the two whole arguments are rewritten. Text that contains them inside
+// another argument is not theirs to size.
+func TestBuildInstance_KeepsInstallableArgsThatOnlyResembleMachineSizedArgs(t *testing.T) {
+	lookalikes := `"--env=MEMORY_RESERVED_MB=1819Mi","--env=MEMORY_RESERVED_MB_MAX=1819","--label=--env=MACHINE_TYPE=n2-standard-2",`
+	installables := strings.Replace(sourcePoolInstallables, `"--privileged",`, lookalikes+`"--privileged",`, 1)
+
+	instance := buildInstallablesInstance(t, installables, &v1alpha1.GCENodeClass{}, "n2-highcpu-2", "512Mi")
+
+	require.Contains(t, kubeEnvFrom(t, instance), lookalikes)
+	args := nodeInternalConfigArgs(t, instance)
+	require.Contains(t, args, "--env=MEMORY_RESERVED_MB=512")
+	require.Contains(t, args, "--env=MACHINE_TYPE=n2-highcpu-2")
+}
+
+// A kubeReserved memory that is not a quantity gives no size to write. Writing
+// 0 would turn memory.min off, so the source pool value stays.
+func TestBuildInstance_KeepsInstallableMemoryReservationWithoutKubeReservedQuantity(t *testing.T) {
+	nodeClass := &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{KubeletConfiguration: &v1alpha1.KubeletConfiguration{
+		KubeReserved: map[string]v1alpha1.KubeletQuantity{"memory": "10%"},
+	}}}
+
+	instance := buildInstallablesInstance(t, sourcePoolInstallables, nodeClass, "n2-highcpu-2", "512Mi")
+
+	require.Contains(t, kubeEnvFrom(t, instance), `"--env=MACHINE_TYPE=n2-highcpu-2","--env=MEMORY_RESERVED_MB=1819"`)
+}
+
+// The installable skips memory.min for a MEMORY_RESERVED_MB of 0.
+func TestBuildInstance_KeepsDisabledInstallableMemoryReservation(t *testing.T) {
+	installables := strings.Replace(sourcePoolInstallables, "MEMORY_RESERVED_MB=1819", "MEMORY_RESERVED_MB=0", 1)
+
+	instance := buildInstallablesInstance(t, installables, &v1alpha1.GCENodeClass{}, "n2-highcpu-2", "512Mi")
+
+	require.Contains(t, kubeEnvFrom(t, instance), `"--env=MACHINE_TYPE=n2-highcpu-2","--env=MEMORY_RESERVED_MB=0"`)
 }
 
 // gkeShutdownKubeletConfig is the kubelet-config shutdown section GKE writes

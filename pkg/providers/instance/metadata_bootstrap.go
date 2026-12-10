@@ -20,9 +20,11 @@ import (
 	"fmt"
 	"maps"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubeletconfig "k8s.io/kubelet/config/v1beta1"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
@@ -155,6 +157,35 @@ func patchGCFSDCacheSizeKubeEnv(target *metadata.InstanceMetadata, memoryMiB int
 	} else {
 		target.UnsetKubeEnvEntry("GCFSD_CACHE_SIZE_MIB")
 	}
+}
+
+var (
+	installableMemoryReservedArg = regexp.MustCompile(`"--env=MEMORY_RESERVED_MB=[0-9]+"`)
+	installableMachineTypeArg    = regexp.MustCompile(`"--env=MACHINE_TYPE=[a-z0-9-]+"`)
+)
+
+// patchMachineSizedInstallableArgs gives the node the memory.min its own
+// kubelet reserves: the GKE node configuration installable sets memory.min on
+// system.slice to MEMORY_RESERVED_MB, and the value of a larger source pool
+// leaves a small machine nothing to reclaim. The installable also applies TPU
+// sysctls by MACHINE_TYPE. The entry is a folded YAML scalar holding JSON, so
+// whole quoted arguments are edited as raw text to keep every other byte.
+func patchMachineSizedInstallableArgs(target *metadata.InstanceMetadata, machineType, kubeReservedMemory string) {
+	installables, ok := target.GetKubeEnvEntry("RENDERED_INSTALLABLES")
+	if !ok {
+		return
+	}
+	if reserved, err := resource.ParseQuantity(kubeReservedMemory); err == nil {
+		installables = installableMemoryReservedArg.ReplaceAllStringFunc(installables, func(arg string) string {
+			// GKE renders 0 to turn memory.min off.
+			if strings.HasSuffix(arg, `=0"`) {
+				return arg
+			}
+			return fmt.Sprintf(`"--env=MEMORY_RESERVED_MB=%d"`, max(reserved.Value()/(1024*1024), 0))
+		})
+	}
+	installables = installableMachineTypeArg.ReplaceAllLiteralString(installables, `"--env=MACHINE_TYPE=`+machineType+`"`)
+	target.SetKubeEnvEntry("RENDERED_INSTALLABLES", installables)
 }
 
 // swapKubeEnvEntries are the kube-env entries that the GKE node bootstrap

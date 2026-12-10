@@ -1347,13 +1347,16 @@ func (p *DefaultProvider) setupInstanceMetadata(ctx context.Context, sourceMetad
 	patchHugepagesKubeEnv(target, nodeClass)
 	patchSwapKubeEnv(target, nodeClass, swapGiB)
 	patchGPUSharingKubeEnv(target, nodeClass, isGPUInstance)
+	var kubeReservedMemory string
 	target.UpdateKubeletConfig(func(config *kubeletconfig.KubeletConfiguration) {
 		applyInstanceTypeKubeReserved(config, instanceType)
 		applyShutdownKubeletDefaults(config, provisioningModel)
 		applyNodeClassKubeletConfig(config, nodeClass.Spec.KubeletConfiguration)
 		applyBootDiskSwapKubeletDefaults(config, nodeClass)
 		applyBootDiskSwapReservation(config, instanceType, swapGiB)
+		kubeReservedMemory = config.KubeReserved["memory"]
 	})
+	patchMachineSizedInstallableArgs(target, instanceType.Name, kubeReservedMemory)
 	p.buildTargetMetadata(ctx, target, sourceMetadata, nodeClass, instanceType, nodeClaim, provisioningModel, isGPUInstance)
 	patchLocalSSDMetadata(target, nodeClass, ssdCount)
 

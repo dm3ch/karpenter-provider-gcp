@@ -49,7 +49,7 @@ The selected pool supplies credentials, cluster context, inherited kubelet confi
 
 COS uses the selected official image's GKE release. Ubuntu and opaque custom image IDs use an exact API-server version snapshot captured with image resolution. OS/date/image pins remain unchanged; see [Bootstrap release](image-selection.md#bootstrap-release).
 
-The provider retains `RENDERED_INSTALLABLES` and other source runtime policy unchanged under the compatibility assumption that they remain usable during ordinary maintenance-window version skew. This is not complete component synchronization. No target-version template pools are created by this fix, and explicit source-pool preference is unchanged.
+The provider retains `RENDERED_INSTALLABLES` and other source runtime policy unchanged under the compatibility assumption that they remain usable during ordinary maintenance-window version skew. The exceptions are two arguments of the `gke-node-internal-config` installable that GKE renders for the machine type of a pool: `MEMORY_RESERVED_MB` is set to the kubelet `kubeReserved.memory` of the node being launched, in MiB, and `MACHINE_TYPE` to its machine type. This is not complete component synchronization. No target-version template pools are created by this fix, and explicit source-pool preference is unchanged.
 
 ## Resolving the bootstrap pool's instance template
 
