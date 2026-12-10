@@ -28,17 +28,18 @@ This page records the project's assessment of the most likely and most impactful
 
 Sorted by impact, then likelihood. Both are the maintainers' judgment of the risk without further operator mitigations.
 
-| ID | Threat                                                                         | Impact | Likelihood |
-|----|--------------------------------------------------------------------------------|--------|------------|
-| T1 | Node impersonation through CSR auto-approval                                   | High   | Medium     |
-| T2 | Compromised release artifact or dependency                                     | High   | Medium     |
-| T3 | Theft or misuse of the controller's Google credentials                         | High   | Low        |
-| T4 | Privilege escalation through `GCENodeClass` or `NodePool` write access         | High   | Low        |
-| T5 | Tampered node bootstrap artifacts                                              | High   | Low        |
-| T6 | Bootstrap credentials exposed to workloads                                     | High   | Low        |
-| T7 | Deleting VMs that do not belong to the cluster                                 | High   | Low        |
-| T8 | Cost or capacity exhaustion by workload owners                                 | Medium | Medium     |
-| T9 | Forged node labels or preemption signals through `Node` and `NodeClaim` writes | Medium | Low        |
+| ID  | Threat                                                                         | Impact | Likelihood |
+|-----|--------------------------------------------------------------------------------|--------|------------|
+| T1  | Node impersonation through CSR auto-approval                                   | High   | Medium     |
+| T2  | Compromised release artifact or dependency                                     | High   | Medium     |
+| T3  | Theft or misuse of the controller's Google credentials                         | High   | Low        |
+| T4  | Privilege escalation through `GCENodeClass` or `NodePool` write access         | High   | Low        |
+| T5  | Tampered node bootstrap artifacts                                              | High   | Low        |
+| T6  | Bootstrap credentials exposed to workloads                                     | High   | Low        |
+| T7  | Deleting VMs that do not belong to the cluster                                 | High   | Low        |
+| T8  | Cost or capacity exhaustion by workload owners                                 | Medium | Medium     |
+| T9  | Forged node labels or preemption signals through `Node` and `NodeClaim` writes | Medium | Low        |
+| T10 | Disclosure of cluster information through telemetry                            | Low    | Low        |
 
 ### T1: Node impersonation through CSR auto-approval
 
@@ -100,12 +101,19 @@ Pods with large or unusual requests cause expensive or numerous nodes.
 
 A principal with write access to node objects steers the controller. With control-plane node creation, the `nodecreation` controller could be used to bypass the label restrictions applied to kubelets. A principal that can patch `Node` status can set the preemption condition and make the `interruption` controller delete the `NodeClaim`.
 
-- **Mitigations.** `nodecreation` only creates `Node`s for launched, CSR-approved `NodeClaim`s and filters labels the way a kubelet is filtered. See [Node creation](../node-creation.md). The preemption detector is optional, and `NodeRestriction` limits who can set the condition.
-- **Status: mitigated or accepted.** Anyone who can patch `NodeClaim`s can still set the enrollment annotation, as they could already create `NodeClaim`s. A spoofed preemption signal replaces nodes without voluntary-disruption budgets, so restrict who can patch `Node` status.
+- **Mitigations.** `nodecreation` only creates `Node`s for launched, CSR-approved `NodeClaim`s and applies a kubelet-like label policy: reserved `kubernetes.io` and `k8s.io` keys that a kubelet may not set, such as `node-role.kubernetes.io/*`, are dropped. The deliberate exception is `node-restriction.kubernetes.io/*`, which the controller keeps because the provider sets such labels itself. See [Node creation](../node-creation.md). The preemption detector is optional, and `NodeRestriction` limits who can set the condition.
+- **Status: partially mitigated.** The labels come from a `NodeClaim` annotation, so anyone who can patch `NodeClaim`s can put `node-restriction.kubernetes.io/*` labels, which a kubelet could not set, on a node Karpenter creates. Do not rely on those labels to isolate workloads from principals who can write `NodeClaim`s. The same principals can also set the enrollment annotation, as they could already create `NodeClaim`s. A spoofed preemption signal replaces nodes without voluntary-disruption budgets, so restrict who can patch `Node` status.
+
+### T10: Disclosure of cluster information through telemetry
+
+When the operator enables telemetry, the controller sends cluster usage totals and Spot interruption events, including region, zone and instance type, to a third party. The [Telemetry](../settings.md#telemetry) section lists the exact fields.
+
+- **Mitigations.** Telemetry is off by default and the controller does not run it when off. It sends nothing that names a pod, node or workload, identifies the cluster only by a derived hash, and cannot be used to control the cluster.
+- **Status: accepted, opt-in.** The data leaves the cluster and project. Review the documented fields before enabling it.
 
 ## Not rated as threats
 
-The third-party price data (wrong prices change only instance choice and consolidation, bounded by `NodePool` requirements and limits) and the opt-in telemetry are described in the [architecture](../architecture.md#actors) page. Neither affects the confidentiality or integrity of the cluster.
+The third-party price data is described in the [architecture](../architecture.md#actors) page. Wrong prices change only instance choice and consolidation, bounded by `NodePool` requirements and limits, so they affect cost but not the confidentiality or integrity of the cluster.
 
 ## Out of scope and operator responsibilities
 
