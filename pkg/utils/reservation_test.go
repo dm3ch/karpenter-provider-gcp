@@ -27,15 +27,27 @@ func TestIsDensityAwareReservationRelease(t *testing.T) {
 		release string
 		want    bool
 	}{
+		// Cutoffs measured on GKE node pools: 1.35.11-gke.1059000 and
+		// 1.36.5-gke.2370002 reserve with the earlier formula;
+		// 1.36.6-gke.1146000, 1.36.6-gke.1403000, 1.37.1-gke.1552000 and
+		// 1.37.1-gke.1552001 reserve with the density-aware one.
+		{"1.35.11-gke.1059000", false},
+		{"1.35.99-gke.9999999", false},
+		{"1.36.5-gke.2370002", false},
+		{"1.36.6-gke.1145999", false},
+		{"1.36.6-gke.1146000", true},
+		{"v1.36.6-gke.1146000", true},
+		{"1.36.6-gke.1403000", true},
+		// Numeric, not lexical, field comparison.
+		{"1.36.6-gke.99", false},
+		{"1.36.6-gke.10000000", true},
+		{"1.36.10-gke.1", true},
+		{"1.36.9-gke.1", true},
+		{"1.37.0-gke.1", true},
+		{"1.37.1-gke.1552000", true},
+		{"1.37.1-gke.1552001", true},
 		{"1.37.2-gke.1325000", true},
-		{"v1.37.2-gke.1325000", true},
-		{"1.37.2-gke.1324999", false},
-		{"1.37.2-gke.99", false},
-		{"1.37.3-gke.100", true},
-		{"1.37.10-gke.1", true},
-		{"1.37.1-gke.9999999", false},
 		{"1.38.0-gke.1", true},
-		{"1.36.9-gke.9999999", false},
 		{"2.0.0-gke.1", true},
 		// Not placeable against a GKE build: the earlier formula keeps applying.
 		{"", false},

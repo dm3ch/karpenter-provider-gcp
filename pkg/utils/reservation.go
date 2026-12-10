@@ -24,9 +24,11 @@ import (
 const (
 	// DensityAwareReservationMinRelease is the first GKE release whose node
 	// pools use the pod-density-aware memory reservation and capped CPU
-	// reservation:
+	// reservation. Every later release qualifies, including all of 1.37: the
+	// GKE documentation lists 1.37.2-gke.1325000 as the 1.37 cutoff, but node
+	// pools created on 1.37.1 builds already reserve with this formula.
 	// https://docs.cloud.google.com/kubernetes-engine/docs/concepts/plan-node-sizes#memory_and_cpu_reservations
-	DensityAwareReservationMinRelease = "1.37.2-gke.1325000"
+	DensityAwareReservationMinRelease = "1.36.6-gke.1146000"
 
 	// COSBaseOverheadMiB and UbuntuBaseOverheadMiB are the BaseOverhead term of
 	// the density-aware memory formula for each node image family.
@@ -42,7 +44,7 @@ const (
 )
 
 // IsDensityAwareReservationRelease reports whether a GKE release such as
-// "1.37.2-gke.1325000" (an optional leading "v" is ignored) is at or after
+// "1.36.6-gke.1146000" (an optional leading "v" is ignored) is at or after
 // DensityAwareReservationMinRelease. Releases that are not in GKE form, such as
 // an upstream "1.37.2", cannot be placed relative to a GKE build and report
 // false so that the earlier formula keeps applying.

@@ -18,6 +18,9 @@ package instancetype
 
 import (
 	"context"
+	"fmt"
+	"strconv"
+	"strings"
 	"testing"
 
 	"cloud.google.com/go/compute/apiv1/computepb"
@@ -29,12 +32,21 @@ import (
 
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis/v1alpha1"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/operator/options"
+	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/utils"
 )
 
-const (
-	preDensityRelease = "1.37.2-gke.1324999"
-	densityRelease    = "1.37.2-gke.1325000"
-)
+const densityRelease = utils.DensityAwareReservationMinRelease
+
+var preDensityRelease = previousGKEBuild(densityRelease)
+
+func previousGKEBuild(release string) string {
+	version, build, ok := strings.Cut(release, "-gke.")
+	n, err := strconv.Atoi(build)
+	if !ok || err != nil || n < 1 {
+		panic(fmt.Sprintf("release %q has no previous GKE build", release))
+	}
+	return fmt.Sprintf("%s-gke.%d", version, n-1)
+}
 
 // newReservationTestProvider offers one amd64 and one arm64 machine type with
 // 16 GiB each, whose earlier tiered memory reservation is 2662 MiB.
