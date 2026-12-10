@@ -50,6 +50,12 @@ Key capabilities:
 - [Image management](image-management.md) — controlling GKE node image selection, version pinning, and drift
 - [Running alongside GKE autoscaling](gke-autoscaling.md) — share a cluster with the GKE cluster autoscaler, node auto-provisioning, and ComputeClasses
 
+## Architecture and security
+
+- [Architecture](architecture.md) — actors, controllers, main flows and trust boundaries
+- [Threat model](security/threat-model.md) — security assessment of the most likely and most impactful threats
+- [CSR approval](security/csr-approval.md) — how kubelet certificate requests are authorized
+
 ## Reference
 
 - [GCENodeClass](reference/gcenodeclass.md) — full field reference for the `GCENodeClass` resource
