@@ -2,56 +2,117 @@
 
 This page records the project's assessment of the most likely and most impactful security problems in Karpenter GCP. It builds on the [architecture](../architecture.md) page, which defines the actors, flows and trust boundaries used here. Report vulnerabilities through [SECURITY.md](../../SECURITY.md), not through issues.
 
-| Field            | Value                                                                                                                                                                                          |
-|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Assessed version | `v0.8.3` and `main` as of 2026-12-10                                                                                                                                                           |
-| Method           | Review of the architecture, controller RBAC, IAM role, chart, release pipeline and past advisories, grouped by trust boundary and ranked by impact and likelihood                              |
-| Scope            | The controller, Helm charts, CRDs, release artifacts and build pipeline. Excluded: GKE and GCE internals, workloads running on the nodes, and each operator's own IAM, network and RBAC design |
-| Review trigger   | Any change to a trust boundary, permission, external call or release step, and before each minor release. See [Keeping this page current](../architecture.md#keeping-this-page-current)        |
+| Field          | Value                                                                                                                                                                                  |
+|----------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Last reviewed  | 2026-12-10, against `v0.8.3` and `main`                                                                                                                                                |
+| Scope          | The controller, Helm charts, CRDs, release artifacts and build pipeline. Excluded: GKE and GCE internals, workloads on the nodes, and each operator's own IAM, network and RBAC design |
+| Method         | Review of the architecture, RBAC, IAM role, release process and past advisories, grouped by trust boundary and rated by impact and likelihood                                          |
+| Review trigger | A change to a trust boundary, permission, external call or release step, and before each minor release. See [Keeping this page current](../architecture.md#keeping-this-page-current)  |
 
 ## Assets
 
-- **Controller Google credentials.** They can create and delete VMs, set instance metadata and service accounts, and update the cluster's node pools.
+- **Controller Google credentials.** They can create and delete VMs, set instance metadata and service accounts, and update node pools.
 - **Node identities.** Kubelet client certificates, and the GKE bootstrap credentials in instance metadata that can obtain them.
 - **Cluster integrity.** `Node`, `NodeClaim` and pod objects, which Karpenter creates, updates, evicts and deletes.
 - **Capacity and cost.** Quota and spend of the GCP project.
-- **Release artifacts.** The controller image and Helm charts that operators run with the privileges above.
+- **Release artifacts.** The controller image and charts that operators run with the privileges above.
 
 ## Assumptions
 
-- The Kubernetes API server, the GKE control plane, Google Cloud APIs and `storage.googleapis.com` are trusted and authentic over TLS.
+- The Kubernetes API server, the GKE control plane, Google Cloud APIs and Google-hosted release storage are trusted and authentic over TLS.
 - Operators restrict who can write `GCENodeClass`, `NodePool`, `GCECustomMachineType` and the controller's RBAC to administrators.
 - Operators grant the controller's Google service account only the permissions in the project's minimal role, and scope `roles/iam.serviceAccountUser` to the node service accounts they intend to use.
+- The controller holds the Kubernetes permissions a node autoscaler needs, such as creating and deleting `Node`s, evicting pods and approving kubelet CSRs, as listed in the chart RBAC. A compromised controller can therefore disrupt workloads. Run it in a dedicated namespace, on system nodes where possible, and restrict access to its service account.
 
 ## Threats
 
-Impact and likelihood are the maintainers' judgment of the risk without further operator mitigations: High, Medium or Low.
+Sorted by impact, then likelihood. Both are the maintainers' judgment of the risk without further operator mitigations.
 
-| ID  | Threat                                                                                                                                                                                                     | Impact | Likelihood | Mitigations                                                                                                                                                                                                                                                                                                                                            | Status and residual risk                                                                                                                                                                                                                                                           |
-|-----|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|--------|------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| T1  | **Node impersonation through CSR auto-approval.** A node or a holder of bootstrap credentials requests the certificate of another node and reads its workloads' secrets.                                   | High   | Medium     | The approver binds approval to the API-authenticated requester and a Karpenter-managed `NodeClaim`, separates bootstrap from renewal, checks name, zone and instance identity, and fails closed. Fuzz tests cover the parsing code. See [CSR approval](csr-approval.md). This class was reported as GHSA-54c4-fghw-84cc and GHSA-hv29-wr8f-r47g.       | **Partially mitigated.** GKE source pools share one bootstrap username, so a holder of those credentials can still race a pending node. Instance-bound enrollment is future work.                                                                                                  |
-| T2  | **Theft or misuse of the controller's Google credentials.** An attacker who gets the credentials can create VMs, attach service accounts and change node pools.                                            | High   | Low        | A minimal custom IAM role in `deploy/iam/karpenter-controller-role.yaml`. The installation guide recommends Workload Identity, so no key is stored in the cluster. Pod and container security contexts follow the `restricted` profile. Service-account impersonation is limited by per-service-account `iam.serviceAccountUser` bindings.             | **Partially mitigated.** The chart default is `credentials.enabled: true`, which expects a long-lived key in a Secret. The installation guide warns about this and documents `credentials.enabled=false`. The role is still powerful: it can create instances and update clusters. |
-| T3  | **Privilege escalation through `GCENodeClass` or `NodePool` write access.** A user with those permissions launches VMs with a chosen service account, network tags, disks, image or metadata.              | High   | Low        | CRD validation restricts the service account to an email pattern and rejects the metadata keys reserved for GKE bootstrap, including `kube-env`, `startup-script` and `user-data`. The controller can only attach service accounts it has been granted `iam.serviceAccountUser` on.                                                                    | **Accepted, documented.** Other metadata keys, such as `ssh-keys`, are accepted. Treat write access to these resources as equivalent to project-level VM administration, and restrict it with Kubernetes RBAC or admission policy.                                                 |
-| T4  | **Cost or capacity exhaustion by workload owners.** Pods with large or unusual requests cause expensive or numerous nodes.                                                                                 | Medium | Medium     | Core Karpenter `NodePool` limits and disruption budgets, quota and stockout backoff (`QUOTA_EXCEEDED_TTL`, `STOCKOUT_TTL`), leader election, and instance garbage collection.                                                                                                                                                                          | **Operator-controlled.** NodePools without limits can scale until GCP quota is reached. Set `spec.limits` on every `NodePool`, as described in the [Karpenter NodePool documentation](https://karpenter.sh/docs/concepts/nodepools/).                                              |
-| T5  | **Compromised or malicious release artifact.** A tampered controller image or chart runs with the privileges in T2 and the controller's RBAC.                                                              | High   | Low        | Protected `main` and release branches, a signed-tag-only release ruleset, required reviews and checks, no bypass actors, a release environment restricted to `vX.Y.Z` tags, Cosign signatures, SLSA build provenance, SPDX SBOMs, GPG-signed charts, and published verification steps in the [installation guide](../getting-started/installation.md). | **Mitigated** to the extent operators verify signatures. Residual risk is a compromise of maintainer accounts, GitHub Actions or the signing keys.                                                                                                                                 |
-| T6  | **Vulnerable or malicious dependency.** A Go module, GitHub Action, base image or Helm sub-chart introduces a vulnerability or backdoor.                                                                   | High   | Medium     | Vendored Go modules, Dependabot, the required Dependency review, govulncheck, OSV and Grype checks, the CNCF license allowlist, CodeQL and zizmor on workflows, an Actions lockfile check, a digest-pinned minimal base image and a Scorecard workflow.                                                                                                | **Partially mitigated.** Transitive dependencies and third-party Actions remain a trust decision. The optional node-problem-detector chart is a third-party dependency.                                                                                                            |
-| T7  | **Tampered node bootstrap artifacts.** The configure scripts and Kubernetes archives that nodes run are replaced, giving code execution on new nodes.                                                      | High   | Low        | They come from Google-hosted storage over HTTPS. The controller verifies the scripts against SHA-512 files, rejects oversized or malformed responses, and passes the archive hashes to the node.                                                                                                                                                       | **Accepted trust assumption.** The hash files come from the same origin as the artifacts, so this detects corruption and partial tampering, not a compromise of that storage. There is no independent signature check.                                                             |
-| T8  | **Bootstrap credentials exposed to workloads.** Karpenter copies bootstrap metadata, including `kube-env`, from the source node pool's template. A pod that reaches the GCE metadata server could read it. | High   | Low        | The `metadata` package copies only supported fields. The fallback pool Karpenter creates enables `GKE_METADATA` when Workload Identity is active. The GKE metadata server and Workload Identity are the platform's defense for pods.                                                                                                                   | **Depends on the source pool.** Operators should use a bootstrap pool with the metadata-server protection they require, and pin it with `DEFAULT_NODEPOOL_TEMPLATE_NAME`. See [Bootstrap pool selection](../bootstrap-pool.md).                                                    |
-| T9  | **Over-broad Kubernetes permissions of the controller.** A compromised controller can delete pods and `Node`s, evict workloads and patch nodes.                                                            | High   | Low        | Chart RBAC lists explicit resources and verbs, with no wildcards. `pods` `patch` is granted only with the `podDeletionCostManagement` gate, CSR approval is limited to the kubelet client signer, and lease writes are limited to the leader-election lease.                                                                                           | **Inherent to a node autoscaler.** Mitigate with network policy, a dedicated namespace and restricted access to the controller's service account.                                                                                                                                  |
-| T10 | **Forged node labels through control-plane node creation.** The `nodecreation` controller creates `Node` objects and could be used to bypass the label restrictions applied to kubelets.                   | Medium | Low        | It acts only for launched `NodeClaim`s whose CSR the provider approved, never updates an existing `Node`, and filters labels the way a kubelet is filtered (reserved `kubernetes.io` and `k8s.io` keys, including `node-role.kubernetes.io/*`, are dropped). See [Node creation](../node-creation.md).                                                 | **Mitigated.** Anyone who can patch `NodeClaim`s can still set the enrollment annotation, as they could already create `NodeClaim`s.                                                                                                                                               |
-| T11 | **Deleting the wrong VMs.** Garbage collection or a bug deletes instances that do not belong to the cluster.                                                                                               | High   | Low        | Garbage collection only deletes instances that carry this cluster's location label, have a `providerID` and have no `NodeClaim` after a grace period, and skips instances already being deleted. Tests cover the ownership checks.                                                                                                                     | **Mitigated.** Labels are the ownership signal, so principals who can set labels on instances in the project can influence it.                                                                                                                                                     |
-| T12 | **Poisoned price data.** The third-party price CSV returns wrong prices, so Karpenter picks costlier instance types or consolidates unnecessarily.                                                         | Low    | Low        | HTTPS with a client timeout, bundled initial prices as fallback, and `NodePool` requirements and limits bound which instances can be chosen. Prices never feed authorization decisions.                                                                                                                                                                | **Accepted.** The impact is cost and churn, not confidentiality or integrity of the cluster.                                                                                                                                                                                       |
-| T13 | **Unintended data disclosure by telemetry.** The opt-in telemetry sends information the operator does not expect.                                                                                          | Low    | Low        | Off by default, and the controller does not run when off. It sends aggregate totals and Spot interruption events keyed by a hash of the `kube-system` UID, with no pod, node or workload names. See [Telemetry](../settings.md#telemetry).                                                                                                             | **Mitigated** by opt-in design. Operators must review the documented fields before enabling it.                                                                                                                                                                                    |
-| T14 | **Spoofed preemption signal.** A principal that can patch `Node` status sets `GCESpotPreempting`, and the `interruption` controller deletes the `NodeClaim` and starts a drain.                            | Medium | Low        | The detector DaemonSet is optional and off by default. Setting the condition needs `nodes/status` permission, which is limited to the node's own kubelet under `NodeRestriction` and to the detector's service account. Karpenter marks the offering unavailable for a limited time.                                                                   | **Accepted.** The impact is the replacement of the affected nodes, without the disruption budgets that apply to voluntary disruption. Restrict who can patch `Node` status.                                                                                                        |
+| ID | Threat                                                                         | Impact | Likelihood |
+|----|--------------------------------------------------------------------------------|--------|------------|
+| T1 | Node impersonation through CSR auto-approval                                   | High   | Medium     |
+| T2 | Compromised release artifact or dependency                                     | High   | Medium     |
+| T3 | Theft or misuse of the controller's Google credentials                         | High   | Low        |
+| T4 | Privilege escalation through `GCENodeClass` or `NodePool` write access         | High   | Low        |
+| T5 | Tampered node bootstrap artifacts                                              | High   | Low        |
+| T6 | Bootstrap credentials exposed to workloads                                     | High   | Low        |
+| T7 | Deleting VMs that do not belong to the cluster                                 | High   | Low        |
+| T8 | Cost or capacity exhaustion by workload owners                                 | Medium | Medium     |
+| T9 | Forged node labels or preemption signals through `Node` and `NodeClaim` writes | Medium | Low        |
+
+### T1: Node impersonation through CSR auto-approval
+
+A node or a holder of bootstrap credentials requests the certificate of another node and reads its workloads' secrets.
+
+- **Mitigations.** Approval is bound to the API-authenticated requester and a Karpenter-managed `NodeClaim`, bootstrap and renewal are separate, and the approver fails closed. See [CSR approval](csr-approval.md). This class was reported as [GHSA-54c4-fghw-84cc](https://github.com/karpenter-gcp/karpenter-provider-gcp/security/advisories/GHSA-54c4-fghw-84cc).
+- **Status: partially mitigated.** GKE source pools share one bootstrap username, so a holder of those credentials can still race a pending node.
+
+### T2: Compromised release artifact or dependency
+
+A tampered controller image or chart, or a malicious or vulnerable dependency, runs with the privileges in T3 and the controller's RBAC.
+
+- **Mitigations.** Protected branches and a signed-tag-only release process, signed and attested artifacts that operators can verify (see the [installation guide](../getting-started/installation.md)), and automated dependency and vulnerability checks in CI.
+- **Status: partially mitigated.** Protection holds only to the extent operators verify signatures. Residual risk is a compromise of maintainer accounts, GitHub Actions or signing keys. Transitive dependencies, third-party Actions and the optional node-problem-detector chart remain a trust decision.
+
+### T3: Theft or misuse of the controller's Google credentials
+
+An attacker who gets the credentials can create VMs, attach service accounts and change node pools.
+
+- **Mitigations.** A minimal custom IAM role, Workload Identity as the documented option so no key is stored in the cluster, and per-service-account `iam.serviceAccountUser` bindings that limit impersonation.
+- **Status: partially mitigated.** The chart default expects a long-lived key in a Secret, which the installation guide warns about. The role is still powerful: it can create instances and update clusters.
+
+### T4: Privilege escalation through `GCENodeClass` or `NodePool` write access
+
+A user with those permissions launches VMs with a chosen service account, network tags, disks, image or metadata.
+
+- **Mitigations.** CRD validation restricts the service account format and rejects the metadata keys reserved for GKE bootstrap. The controller can only attach service accounts it has been granted `iam.serviceAccountUser` on.
+- **Status: accepted, documented.** Other metadata keys, such as `ssh-keys`, are accepted. Treat write access to these resources as equivalent to project-level VM administration, and restrict it with Kubernetes RBAC or admission policy.
+
+### T5: Tampered node bootstrap artifacts
+
+The configure scripts and Kubernetes archives that nodes run are replaced, giving code execution on new nodes.
+
+- **Mitigations.** They come from Google-hosted storage over HTTPS, and the controller verifies the scripts against hashes and passes the archive hashes to the node.
+- **Status: accepted trust assumption.** The hashes come from the same origin as the artifacts, so this detects corruption and partial tampering, not a compromise of that storage. There is no independent signature check.
+
+### T6: Bootstrap credentials exposed to workloads
+
+Karpenter copies bootstrap metadata, including `kube-env`, from the source node pool's template. A pod that reaches the GCE metadata server could read it.
+
+- **Mitigations.** Only supported fields are copied. The fallback pool Karpenter creates enables the GKE metadata server when Workload Identity is active, which is the platform's defense for pods.
+- **Status: depends on the source pool.** Choose and pin a bootstrap pool with the metadata-server protection you require. See [Bootstrap pool](../bootstrap-pool.md).
+
+### T7: Deleting VMs that do not belong to the cluster
+
+Garbage collection or a bug deletes instances that do not belong to the cluster.
+
+- **Mitigations.** Only instances that carry this cluster's ownership label and have no `NodeClaim` after a grace period are deleted.
+- **Status: mitigated.** Labels are the ownership signal, so principals who can set labels on instances in the project can influence it.
+
+### T8: Cost or capacity exhaustion by workload owners
+
+Pods with large or unusual requests cause expensive or numerous nodes.
+
+- **Mitigations.** Core Karpenter `NodePool` limits and disruption budgets, plus quota and stockout backoff.
+- **Status: operator-controlled.** `NodePool`s without limits can scale until GCP quota is reached. Set `spec.limits` on every `NodePool`.
+
+### T9: Forged node labels or preemption signals through `Node` and `NodeClaim` writes
+
+A principal with write access to node objects steers the controller. With control-plane node creation, the `nodecreation` controller could be used to bypass the label restrictions applied to kubelets. A principal that can patch `Node` status can set the preemption condition and make the `interruption` controller delete the `NodeClaim`.
+
+- **Mitigations.** `nodecreation` only creates `Node`s for launched, CSR-approved `NodeClaim`s and filters labels the way a kubelet is filtered. See [Node creation](../node-creation.md). The preemption detector is optional, and `NodeRestriction` limits who can set the condition.
+- **Status: mitigated or accepted.** Anyone who can patch `NodeClaim`s can still set the enrollment annotation, as they could already create `NodeClaim`s. A spoofed preemption signal replaces nodes without voluntary-disruption budgets, so restrict who can patch `Node` status.
+
+## Not rated as threats
+
+The third-party price data (wrong prices change only instance choice and consolidation, bounded by `NodePool` requirements and limits) and the opt-in telemetry are described in the [architecture](../architecture.md#actors) page. Neither affects the confidentiality or integrity of the cluster.
 
 ## Out of scope and operator responsibilities
 
-Operators remain responsible for GKE cluster hardening, network policy and firewall rules, Kubernetes RBAC and admission policy for Karpenter resources, IAM on the Google service accounts, org policy, and the security of workloads that run on provisioned nodes.
+Operators remain responsible for GKE cluster hardening, network policy and firewall rules, Kubernetes RBAC and admission policy for Karpenter resources, IAM on the Google service accounts, org policy, and the security of workloads on provisioned nodes.
 
-## Open work
+## Known gaps
 
-- **Instance-bound enrollment** to close the shared bootstrap credential limitation in T1. See [CSR approval](csr-approval.md#remaining-trust-boundary).
-- **Independent verification of bootstrap artifacts** (T7).
-- **Moving the default away from key-based credentials** (T2), or documenting a hardened default.
-
-These are tracked as proposals and issues. This page is updated when they change.
+- **Shared bootstrap credentials** (T1). See [CSR approval](csr-approval.md#remaining-trust-boundary).
+- **No independent verification of bootstrap artifacts** (T5).
+- **Key-based credentials as the chart default** (T3).
