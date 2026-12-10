@@ -48,3 +48,17 @@ Do not request end-to-end tests for refactors, generated or documentation-only c
 - action under test;
 - key user-visible assertions;
 - cleanup, preferably through existing suite helpers.
+
+## Architecture and threat model upkeep
+
+[`docs/architecture.md`](../docs/architecture.md) and [`docs/security/threat-model.md`](../docs/security/threat-model.md) describe the actors, controllers, trust boundaries and rated threats of a release. They are only useful if they change with the system.
+
+Flag a PR that adds, removes or materially changes any of the following without updating both pages in the same PR:
+
+- a controller registered in `pkg/controllers/controllers.go`;
+- an outbound call to a service or endpoint the architecture page does not list;
+- controller RBAC in `charts/`, or the controller IAM role in `deploy/iam/`;
+- how the controller authenticates to Google Cloud or Kubernetes, or how nodes are bootstrapped or enrolled;
+- the release, signing or provenance pipeline.
+
+Also flag a change that contradicts a page, such as removing a mitigation the threat model relies on, or adding a permission it assumes is absent. Name the trigger and the section to update. Do not flag refactors, bug fixes, new fields, tests or docs that leave these boundaries unchanged, and do not require detail the pages deliberately leave to the code, such as refresh intervals, tool inventories or full controller lists.

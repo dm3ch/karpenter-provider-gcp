@@ -9,6 +9,12 @@
       "severity": "high"
     },
     {
+      "id": "architecture-threat-model-sync",
+      "rule": "docs/architecture.md and docs/security/threat-model.md must change in the same PR as any change that adds, removes or materially changes a controller registered in pkg/controllers/controllers.go, an outbound call to a new external service or endpoint, controller RBAC in the chart, the controller IAM role, how the controller authenticates to Google Cloud or Kubernetes, how nodes are bootstrapped or enrolled, or the release and signing pipeline. Flag a PR that does so without updating both pages, or whose update contradicts the change, for example a controller or external call missing from the architecture page, a permission the threat model assumes is absent, or a mitigation the change removes. Do not flag refactors, bug fixes, new fields, tests or documentation that leave these boundaries unchanged, and do not require wording or interval details the pages deliberately leave to the code. When flagging, name the trigger and the page section to update.",
+      "scope": ["pkg/controllers/**", "pkg/providers/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/**"],
+      "severity": "medium"
+    },
+    {
       "id": "fuzz-untrusted-input",
       "rule": "Expect a native Go fuzz target `FuzzXxx(f *testing.F)` next to new or materially changed Go code that parses or verifies untrusted bytes where a bug is a vulnerability (CSR request, signatures and proofs, other requester-supplied data). Apply the criteria, exclusions and severities in the `Fuzz coverage for untrusted-input parsers and verifiers` section of .greptile/rules.md, which links proposals/0017-fuzzing.md. Do not request fuzzing of values already validated by client libraries or the API server, and do not ask for longer fuzzing campaigns.",
       "scope": [

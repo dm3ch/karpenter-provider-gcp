@@ -39,6 +39,16 @@
       "path": "pkg/metadata/doc.go",
       "description": "Pure typed bootstrap metadata model and render-boundary ownership",
       "scope": ["pkg/metadata/**", "pkg/providers/**"]
+    },
+    {
+      "path": "docs/architecture.md",
+      "description": "Actors, provider controllers, main flows and trust boundaries; keep in sync with controller, RBAC, IAM and external-call changes",
+      "scope": ["pkg/controllers/**", "pkg/providers/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/**"]
+    },
+    {
+      "path": "docs/security/threat-model.md",
+      "description": "Security assessment of assets, assumptions, rated threats, mitigations and known gaps; keep in sync with trust-boundary changes",
+      "scope": ["pkg/controllers/**", "pkg/providers/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/**"]
     }
   ]
 }
