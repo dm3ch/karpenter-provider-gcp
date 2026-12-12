@@ -1,6 +1,6 @@
 module github.com/karpenter-gcp/karpenter-provider-gcp/hack/crd-tools
 
-go 1.27.4
+go 1.27.5
 
 tool sigs.k8s.io/kubectl-validate
 

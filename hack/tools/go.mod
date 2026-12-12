@@ -1,6 +1,6 @@
 module github.com/karpenter-gcp/karpenter-provider-gcp/hack/tools
 
-go 1.27.4
+go 1.27.5
 
 tool (
 	github.com/bwplotka/mdox
