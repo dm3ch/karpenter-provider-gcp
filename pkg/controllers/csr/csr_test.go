@@ -374,9 +374,9 @@ func TestAuthorizeKubeletClientCSR(t *testing.T) {
 			})
 			api, double := newKubeAPIDouble(t)
 			controller := newTestController(t, api, identity)
-			controller.client = &csrReadClient{request: tc.csr(t, fixture), claims: tc.claims(t, fixture)}
+			controller.client = &csrReadClient{claims: tc.claims(t, fixture)}
 
-			_, err := controller.Reconcile(context.Background())
+			_, err := controller.Reconcile(context.Background(), tc.csr(t, fixture))
 			require.NoError(t, err)
 			require.Empty(t, double.recordedReviews(), "these paths are approved without a SubjectAccessReview")
 			approvals := double.recordedApprovals()

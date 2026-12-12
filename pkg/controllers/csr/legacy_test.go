@@ -401,9 +401,9 @@ func TestLegacyBootstrapAuthorization(t *testing.T) {
 			double.sarAllowed = !tc.sarDenied
 			double.sarFailure = tc.sarError
 			controller := NewController(api, instances, policy)
-			controller.client = &csrReadClient{request: csr, claims: claims}
+			controller.client = &csrReadClient{claims: claims}
 
-			_, err := controller.Reconcile(context.Background())
+			_, err := controller.Reconcile(context.Background(), csr)
 			if tc.wantRetry {
 				require.Error(t, err)
 				require.True(t, isRetryable(err), "an unknown state must stay retryable, got %v", err)
@@ -443,20 +443,18 @@ func TestLegacyBootstrapReadsPolicyForEveryAttempt(t *testing.T) {
 	api, double := newKubeAPIDouble(t)
 	double.sarAllowed = true
 	controller := NewController(api, instances, policy)
-	controller.client = &csrReadClient{
-		request: legacyCSR(legacyRequestPEM(t, nil)),
-		claims:  []karpv1.NodeClaim{launchedLegacyClaim()},
-	}
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{launchedLegacyClaim()}}
 
+	request := legacyCSR(legacyRequestPEM(t, nil))
 	var approvedAfter []int
 	for attempt := 1; attempt <= 4; attempt++ {
-		_, _ = controller.Reconcile(context.Background())
+		_, _ = controller.Reconcile(context.Background(), request.DeepCopy())
 		approvedAfter = append(approvedAfter, len(double.recordedApprovals()))
 	}
 	require.Equal(t, []int{1, 1, 1, 2}, approvedAfter, "only the attempts that read a disabled policy approve")
 	require.Equal(t, 4, policy.reads)
 
-	// Two requests in one reconcile each read the policy; the second sees enabled.
+	// Two requests each read the policy; the second sees enabled.
 	policy = &scriptedPolicy{answers: []policyAnswer{{}, {enabled: true}}}
 	double.mu.Lock()
 	double.approvals = nil
@@ -464,12 +462,11 @@ func TestLegacyBootstrapReadsPolicyForEveryAttempt(t *testing.T) {
 	controller = NewController(api, instances, policy)
 	first, second := legacyCSR(legacyRequestPEM(t, nil)), legacyCSR(legacyRequestPEM(t, nil))
 	first.Name, second.Name = "csr-first", "csr-second"
-	controller.client = &csrReadClient{
-		requests: []*certv1.CertificateSigningRequest{first, second},
-		claims:   []karpv1.NodeClaim{launchedLegacyClaim()},
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{launchedLegacyClaim()}}
+	for _, request := range []*certv1.CertificateSigningRequest{first, second} {
+		_, err := controller.Reconcile(context.Background(), request)
+		require.NoError(t, err)
 	}
-	_, err := controller.Reconcile(context.Background())
-	require.NoError(t, err)
 	require.Equal(t, 2, policy.reads)
 	approvals := double.recordedApprovals()
 	require.Len(t, approvals, 1)
@@ -489,13 +486,12 @@ func TestLegacyFailureDoesNotBlockIndependentRequests(t *testing.T) {
 	api, double := newKubeAPIDouble(t)
 	double.sarAllowed = true
 	controller := NewController(api, &legacyInstances{incarnation: liveIncarnation()}, policy)
-	controller.client = &csrReadClient{
-		requests: []*certv1.CertificateSigningRequest{legacy, selfRenewal},
-		claims:   []karpv1.NodeClaim{launchedLegacyClaim(), registeredNodeClaim("other", nodeName, 42)},
-	}
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{launchedLegacyClaim(), registeredNodeClaim("other", nodeName, 42)}}
 
-	_, err := controller.Reconcile(context.Background())
+	_, err := controller.Reconcile(context.Background(), legacy)
 	require.Error(t, err, "the unknown policy is reported for retry")
+	_, err = controller.Reconcile(context.Background(), selfRenewal)
+	require.NoError(t, err)
 	require.Equal(t, 1, policy.reads, "self renewal must not read the policy")
 
 	approvals := double.recordedApprovals()
@@ -517,9 +513,9 @@ func TestTPMBootstrapRequestersNeverUseTheLegacyPath(t *testing.T) {
 			double.sarAllowed = true
 			instances := &legacyInstances{err: errors.New("the live VM must not be read for a TPM bootstrap identity")}
 			controller := NewController(api, instances, policy)
-			controller.client = &csrReadClient{request: csr, claims: []karpv1.NodeClaim{launchedLegacyClaim()}}
+			controller.client = &csrReadClient{claims: []karpv1.NodeClaim{launchedLegacyClaim()}}
 
-			_, err := controller.Reconcile(context.Background())
+			_, err := controller.Reconcile(context.Background(), csr)
 			require.NoError(t, err)
 			require.Zero(t, policy.reads)
 			require.Empty(t, double.recordedReviews())
@@ -536,10 +532,10 @@ func TestLegacyBootstrapRecordsEnrollment(t *testing.T) {
 	double.sarAllowed = true
 	controller := NewController(api, &legacyInstances{incarnation: liveIncarnation()}, disabledPolicy())
 	controller.now = func() time.Time { return time.Date(2026, 11, 24, 12, 0, 0, 0, time.UTC) }
-	reads := &csrReadClient{request: legacyCSR(legacyRequestPEM(t, nil)), claims: []karpv1.NodeClaim{claim}}
+	reads := &csrReadClient{claims: []karpv1.NodeClaim{claim}}
 	controller.client = reads
 
-	_, err := controller.Reconcile(context.Background())
+	_, err := controller.Reconcile(context.Background(), legacyCSR(legacyRequestPEM(t, nil)))
 	require.NoError(t, err)
 	require.Len(t, double.recordedApprovals(), 1)
 	require.Len(t, reads.patched, 1)

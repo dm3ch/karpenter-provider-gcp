@@ -28,8 +28,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/awslabs/operatorpkg/reconciler"
-	"github.com/awslabs/operatorpkg/singleton"
+	"github.com/awslabs/operatorpkg/reasonable"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	certv1 "k8s.io/api/certificates/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -37,8 +36,10 @@ import (
 	"k8s.io/client-go/kubernetes"
 	controllerruntime "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/manager"
+	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis"
@@ -64,7 +65,13 @@ const (
 	// bootstrap-authenticated enrollment. GKE's TPM bootstrap credential is
 	// granted nodeclient, not selfnodeclient.
 	nodeClientSubresource = "nodeclient"
-	csrRequestTimeout     = 30 * time.Second
+	// csrRequestTimeout bounds one attempt for one request, including its remote
+	// reads and the approval write.
+	csrRequestTimeout = 30 * time.Second
+	// csrRecheckInterval is how soon a request that is not approvable yet is
+	// looked at again, for example because its NodeClaim has not launched. Only the
+	// request's own events otherwise queue it.
+	csrRecheckInterval = 30 * time.Second
 )
 
 var (
@@ -139,55 +146,20 @@ func NewController(kubeClient kubernetes.Interface, identityProvider IdentityPro
 	}
 }
 
-func (c *Controller) Reconcile(ctx context.Context) (reconciler.Result, error) {
-	var csrList certv1.CertificateSigningRequestList
-	if err := c.client.List(ctx, &csrList); err != nil {
-		log.FromContext(ctx).Error(err, "unable to list CSRs")
-		return reconciler.Result{}, err
+// Reconcile handles one kubelet client CSR. Requests are independent: each has its
+// own attempt deadline and its own retry backoff, so a request whose lookups keep
+// failing neither delays nor reschedules the others.
+func (c *Controller) Reconcile(ctx context.Context, csr *certv1.CertificateSigningRequest) (reconcile.Result, error) {
+	switch {
+	case csr.Spec.SignerName != certv1.KubeAPIServerClientKubeletSignerName:
+		return reconcile.Result{}, nil
+	case approvedByController(csr):
+		// Only feeds the enrollment retry; the request is decided.
+		return reconcile.Result{}, c.recordMissedEnrollment(ctx, csr)
+	case isDecided(csr) || !isCandidateRequester(csr.Spec.Username):
+		return reconcile.Result{}, nil
 	}
-
-	approved, pending := partitionCSRs(csrList.Items)
-	csrList.Items = pending
-	result := reconciler.Result{RequeueAfter: 30 * time.Second}
-	if len(csrList.Items) == 0 && len(approved) == 0 {
-		return result, nil
-	}
-
-	var nodeClaimList karpv1.NodeClaimList
-	if err := c.client.List(ctx, &nodeClaimList); err != nil {
-		log.FromContext(ctx).Error(err, "unable to list NodeClaims")
-		return reconciler.Result{}, err
-	}
-
-	c.recordMissedEnrollments(ctx, approved, nodeClaimList.Items)
-
-	var errs []error
-	for i := range csrList.Items {
-		csr := &csrList.Items[i]
-		if err := c.reconcileCSR(ctx, csr, nodeClaimList.Items); err != nil {
-			log.FromContext(ctx).Error(err, "unable to process CSR, retrying", "name", csr.Name, "username", csr.Spec.Username)
-			errs = append(errs, err)
-		}
-	}
-	return result, errors.Join(errs...)
-}
-
-// partitionCSRs splits the listed requests into those this controller approved
-// earlier, which only feed the enrollment retry, and the undecided candidates for
-// approval. Candidate selection only narrows the set; full requester/subject
-// authorization stays in authorizeKubeletClientCSR.
-func partitionCSRs(csrs []certv1.CertificateSigningRequest) (approved, pending []certv1.CertificateSigningRequest) {
-	for _, csr := range csrs {
-		switch {
-		case csr.Spec.SignerName != certv1.KubeAPIServerClientKubeletSignerName:
-		case approvedByController(&csr):
-			approved = append(approved, csr)
-		case isDecided(&csr) || !isCandidateRequester(csr.Spec.Username):
-		default:
-			pending = append(pending, csr)
-		}
-	}
-	return approved, pending
+	return c.reconcileCSR(ctx, csr)
 }
 
 func isCandidateRequester(username string) bool {
@@ -198,20 +170,25 @@ func isBootstrapRequester(username string) bool {
 	return username == nodePoolBootstrapUsername || username == tpmBootstrapUsername || username == legacyBootstrapUsername
 }
 
-// reconcileCSR bounds one attempt, including its approval write, without sharing
-// the deadline or cancellation with other requests in the batch.
-func (c *Controller) reconcileCSR(ctx context.Context, csr *certv1.CertificateSigningRequest, claims []karpv1.NodeClaim) error {
+// reconcileCSR bounds one attempt, including its approval write. A temporary
+// failure is returned so the request retries with its own backoff; a request that
+// is not eligible yet is looked at again after csrRecheckInterval, unless its own
+// content rules it out.
+func (c *Controller) reconcileCSR(ctx context.Context, csr *certv1.CertificateSigningRequest) (reconcile.Result, error) {
 	ctx, cancel := context.WithTimeout(ctx, csrRequestTimeout)
 	defer cancel()
 
 	log.FromContext(ctx).Info("reconciling CSR", "name", csr.Name)
-	subresource, enrolled, err := c.authorizeKubeletClientCSR(ctx, csr, claims)
+	subresource, enrolled, err := c.authorizeKubeletClientCSR(ctx, csr)
 	if err != nil {
 		if isRetryable(err) {
-			return fmt.Errorf("authorizing CSR %s: %w", csr.Name, err)
+			return reconcile.Result{}, fmt.Errorf("authorizing CSR %s: %w", csr.Name, err)
 		}
 		log.FromContext(ctx).V(1).Info("not approving CSR", "name", csr.Name, "username", csr.Spec.Username, "reason", err.Error())
-		return nil
+		if _, invalid := errors.AsType[*invalidRequestError](err); invalid {
+			return reconcile.Result{}, nil
+		}
+		return reconcile.Result{RequeueAfter: csrRecheckInterval}, nil
 	}
 
 	log.FromContext(ctx).Info("approving kubelet client CSR", "name", csr.Name, "username", csr.Spec.Username, "subresource", subresource)
@@ -223,24 +200,25 @@ func (c *Controller) reconcileCSR(ctx context.Context, csr *certv1.CertificateSi
 		LastUpdateTime: metav1.Now(),
 	})
 	if _, err := c.kubeClient.CertificatesV1().CertificateSigningRequests().UpdateApproval(ctx, csr.Name, csr, metav1.UpdateOptions{}); err != nil {
-		// Re-list after a conflict or uncertain response, including a timeout
-		// after the API server may already have committed the approval.
-		return fmt.Errorf("approving CSR %s: %w", csr.Name, err)
+		// The retry reads the request again after a conflict or uncertain response,
+		// including a timeout after the API server may already have committed the
+		// approval.
+		return reconcile.Result{}, fmt.Errorf("approving CSR %s: %w", csr.Name, err)
 	}
 	if enrolled != nil {
-		c.recordEnrollment(ctx, enrolled)
+		return reconcile.Result{}, c.recordEnrollment(ctx, enrolled)
 	}
-	return nil
+	return reconcile.Result{}, nil
 }
 
 // recordEnrollment writes the kubelet-enrolled-at annotation on a NodeClaim whose
 // bootstrap CSR was approved. The node creation controller reads it as proof
 // that the VM's kubelet authenticated before it creates a Node. It is written
-// once; a failed write is retried by recordMissedEnrollments because the approved
-// CSR is not reconsidered by the approval loop.
-func (c *Controller) recordEnrollment(ctx context.Context, nodeClaim *karpv1.NodeClaim) {
+// once; a failed write is returned so the request retries, and the approved CSR
+// is reconsidered by recordMissedEnrollment because the approval loop skips it.
+func (c *Controller) recordEnrollment(ctx context.Context, nodeClaim *karpv1.NodeClaim) error {
 	if _, ok := nodeClaim.Annotations[v1alpha1.AnnotationKubeletEnrolledAt]; ok {
-		return
+		return nil
 	}
 	stored := nodeClaim.DeepCopy()
 	updated := nodeClaim.DeepCopy()
@@ -249,36 +227,48 @@ func (c *Controller) recordEnrollment(ctx context.Context, nodeClaim *karpv1.Nod
 	}
 	updated.Annotations[v1alpha1.AnnotationKubeletEnrolledAt] = c.now().UTC().Format(time.RFC3339)
 	if err := c.client.Patch(ctx, updated, client.MergeFromWithOptions(stored, client.MergeFromWithOptimisticLock{})); err != nil {
-		log.FromContext(ctx).Error(err, "failed to record kubelet enrollment on NodeClaim", "nodeClaim", nodeClaim.Name)
-		return
+		return fmt.Errorf("recording kubelet enrollment on NodeClaim %s: %w", nodeClaim.Name, err)
 	}
 	log.FromContext(ctx).Info("recorded kubelet enrollment", "nodeClaim", nodeClaim.Name)
+	return nil
 }
 
-// recordMissedEnrollments records enrollment for NodeClaims whose bootstrap CSR this
-// controller already approved but whose annotation write failed. The authorization
-// checks ran when the request was approved, so only the request
+// recordMissedEnrollment records enrollment for the NodeClaim whose bootstrap CSR
+// this controller already approved but whose annotation write failed. The
+// authorization checks ran when the request was approved, so only the request
 // shape and the claim's initial-enrollment lifecycle are re-checked here: a claim
 // that has since registered, or a CSR approved by someone else, never gets the
 // annotation.
-func (c *Controller) recordMissedEnrollments(ctx context.Context, csrs []certv1.CertificateSigningRequest, nodeClaims []karpv1.NodeClaim) {
-	var pending []karpv1.NodeClaim
-	for i := range nodeClaims {
-		if _, ok := nodeClaims[i].Annotations[v1alpha1.AnnotationKubeletEnrolledAt]; !ok {
-			pending = append(pending, nodeClaims[i])
-		}
+func (c *Controller) recordMissedEnrollment(ctx context.Context, csr *certv1.CertificateSigningRequest) error {
+	if !isBootstrapRequester(csr.Spec.Username) {
+		return nil
 	}
-	if len(pending) == 0 {
-		return
+	subject, _, _, err := validateKubeletClientRequest(csr)
+	if err != nil {
+		log.FromContext(ctx).V(1).Info("not recording enrollment for CSR", "name", csr.Name, "reason", err.Error())
+		return nil
 	}
-	for i := range csrs {
-		if !approvedByController(&csrs[i]) {
-			continue
-		}
-		if enrolled := approvedEnrollment(&csrs[i], pending); enrolled != nil {
-			c.recordEnrollment(ctx, enrolled)
-		}
+	nodeClaims, err := c.listNodeClaims(ctx)
+	if err != nil {
+		return err
 	}
+	nodeClaim := findBootstrapNodeClaim(subject, nodeClaims)
+	if nodeClaim == nil || !isInitialEnrollment(nodeClaim) {
+		return nil
+	}
+	return c.recordEnrollment(ctx, nodeClaim)
+}
+
+// listNodeClaims reads the NodeClaims a request is matched against. It is the
+// first remote read of an attempt and happens only after the request-level checks,
+// so a request that can never be approved does not cost a list. A failure is
+// temporary.
+func (c *Controller) listNodeClaims(ctx context.Context) ([]karpv1.NodeClaim, error) {
+	var nodeClaimList karpv1.NodeClaimList
+	if err := c.client.List(ctx, &nodeClaimList); err != nil {
+		return nil, &retryableError{fmt.Errorf("listing NodeClaims: %w", err)}
+	}
+	return nodeClaimList.Items, nil
 }
 
 func approvedByController(csr *certv1.CertificateSigningRequest) bool {
@@ -288,23 +278,6 @@ func approvedByController(csr *certv1.CertificateSigningRequest) bool {
 		}
 	}
 	return false
-}
-
-// approvedEnrollment returns the NodeClaim a bootstrap request enrolls when it is
-// still in its initial-enrollment lifecycle, or nil.
-func approvedEnrollment(csr *certv1.CertificateSigningRequest, nodeClaims []karpv1.NodeClaim) *karpv1.NodeClaim {
-	if !isBootstrapRequester(csr.Spec.Username) {
-		return nil
-	}
-	subject, _, _, err := validateKubeletClientRequest(csr)
-	if err != nil {
-		return nil
-	}
-	nodeClaim := findBootstrapNodeClaim(subject, nodeClaims)
-	if nodeClaim == nil || !isInitialEnrollment(nodeClaim) {
-		return nil
-	}
-	return nodeClaim
 }
 
 // isInitialEnrollment reports whether a bootstrap approval for the claim is its
@@ -330,14 +303,28 @@ func isRetryable(err error) bool {
 	return ok
 }
 
+// invalidRequestError marks a request that can never be approved because of its
+// own content, which is immutable. Unlike a claim or cluster state that can still
+// change, there is nothing to wait for, so it is not looked at again.
+type invalidRequestError struct {
+	err error
+}
+
+func (e *invalidRequestError) Error() string { return e.err.Error() }
+func (e *invalidRequestError) Unwrap() error { return e.err }
+
 // authorizeKubeletClientCSR validates an undecided kubelet client CSR and
 // returns the authorization subresource that must allow it. For an initial
 // bootstrap enrollment it also returns the NodeClaim the request enrolls;
 // renewals and re-enrollments return nil. Any error means the request is not
 // approved: temporary failures are wrapped in retryableError and everything else
 // leaves the request for another approver.
-func (c *Controller) authorizeKubeletClientCSR(ctx context.Context, csr *certv1.CertificateSigningRequest, nodeClaims []karpv1.NodeClaim) (string, *karpv1.NodeClaim, error) {
+func (c *Controller) authorizeKubeletClientCSR(ctx context.Context, csr *certv1.CertificateSigningRequest) (string, *karpv1.NodeClaim, error) {
 	subject, request, groups, err := validateKubeletClientRequest(csr)
+	if err != nil {
+		return "", nil, &invalidRequestError{err}
+	}
+	nodeClaims, err := c.listNodeClaims(ctx)
 	if err != nil {
 		return "", nil, err
 	}
@@ -708,5 +695,9 @@ func (c *Controller) Register(ctx context.Context, m manager.Manager) error {
 	return controllerruntime.NewControllerManagedBy(m).
 		Named("csr-controller").
 		For(&certv1.CertificateSigningRequest{}).
-		Complete(singleton.AsReconciler(c))
+		WithOptions(controller.Options{
+			RateLimiter:             reasonable.RateLimiter(),
+			MaxConcurrentReconciles: 10,
+		}).
+		Complete(reconcile.AsReconciler(m.GetClient(), c))
 }

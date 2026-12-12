@@ -73,9 +73,9 @@ func TestReconcileDoesNotReapproveDecidedRequests(t *testing.T) {
 			controller := newTestController(t, api, identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIncarnation, error) {
 				return liveIncarnation(), nil
 			}))
-			controller.client = &csrReadClient{request: request, claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
+			controller.client = &csrReadClient{claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
 
-			_, err := controller.Reconcile(context.Background())
+			_, err := controller.Reconcile(context.Background(), request)
 			require.NoError(t, err)
 			require.Empty(t, double.recordedApprovals())
 			require.Empty(t, double.recordedReviews(), "a decided request must not even be authorized")
@@ -89,14 +89,18 @@ func TestReconcileFailsClosedWhenClaimsCannotBeRead(t *testing.T) {
 	controller := newTestController(t, api, identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIncarnation, error) {
 		return liveIncarnation(), nil
 	}))
-	controller.client = &csrReadClient{request: bootstrapCSR(nodeRequest(t, attestationVM.Name)), claimError: readErr}
+	controller.client = &csrReadClient{claimError: readErr}
 
-	_, err := controller.Reconcile(context.Background())
+	result, err := controller.Reconcile(context.Background(), bootstrapCSR(nodeRequest(t, attestationVM.Name)))
 	require.ErrorIs(t, err, readErr)
+	require.Zero(t, result, "the failure is retried with the request's own backoff, not a fixed requeue")
 	require.Empty(t, double.recordedApprovals())
 }
 
-func TestReconcileContinuesAfterTemporaryIdentityFailure(t *testing.T) {
+// TestReconcileRetriesTemporaryFailureWithOwnBackoff keeps a request whose live VM
+// lookup fails on the rate-limited retry path, not on the fixed recheck interval,
+// and leaves every other request unaffected.
+func TestReconcileRetriesTemporaryFailureWithOwnBackoff(t *testing.T) {
 	failing := legacyCSR(legacyRequestPEM(t, nil))
 	failing.Name = "csr-failing"
 	nodeName := "karpenter-other"
@@ -109,17 +113,22 @@ func TestReconcileContinuesAfterTemporaryIdentityFailure(t *testing.T) {
 	controller := newTestController(t, api, identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIncarnation, error) {
 		return nil, errors.New("compute unavailable")
 	}))
-	controller.client = &csrReadClient{requests: []*certv1.CertificateSigningRequest{failing, selfRenewal}, claims: []karpv1.NodeClaim{launchedLegacyClaim(), other}}
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{launchedLegacyClaim(), other}}
 
-	_, err := controller.Reconcile(context.Background())
+	result, err := controller.Reconcile(context.Background(), failing)
 	require.Error(t, err, "the temporary identity failure is reported for retry")
+	require.True(t, isRetryable(err))
+	require.Zero(t, result)
 
+	result, err = controller.Reconcile(context.Background(), selfRenewal)
+	require.NoError(t, err)
+	require.Zero(t, result)
 	approvals := double.recordedApprovals()
 	require.Len(t, approvals, 1, "the unrelated request must still be approved")
 	require.Equal(t, "csr-renewal", approvals[0].Name)
 }
 
-func TestReconcileSkipsUnrelatedBatchBeforeReadingClaims(t *testing.T) {
+func TestReconcileSkipsUnrelatedRequestsBeforeReadingClaims(t *testing.T) {
 	decided := kubeletCSR([]byte("unused"), bootstrapUser)
 	decided.Status.Certificate = []byte("already issued")
 	otherSigner := kubeletCSR([]byte("unused"), bootstrapUser)
@@ -130,16 +139,43 @@ func TestReconcileSkipsUnrelatedBatchBeforeReadingClaims(t *testing.T) {
 		t.Fatal("irrelevant requests must not read VM identity")
 		return nil, nil
 	}))
-	controller.client = &csrReadClient{
-		requests:   []*certv1.CertificateSigningRequest{decided, otherSigner, unknownUser},
-		claimError: errors.New("NodeClaims must not be read for this batch"),
+	controller.client = &csrReadClient{claimError: errors.New("NodeClaims must not be read for these requests")}
+	for _, request := range []*certv1.CertificateSigningRequest{decided, otherSigner, unknownUser} {
+		result, err := controller.Reconcile(context.Background(), request)
+		require.NoError(t, err)
+		require.Zero(t, result, "a request that is not ours to decide is never queued again")
 	}
-	_, err := controller.Reconcile(context.Background())
-	require.NoError(t, err)
 	require.Empty(t, double.recordedReviews())
 	require.Empty(t, double.recordedApprovals())
 }
 
+// TestReconcileRechecksOnlyRequestsThatCanStillBecomeEligible keeps a request that
+// arrived before its NodeClaim launched on a bounded recheck, while a request whose
+// own content rules it out, or one that is decided, leaves the queue.
+func TestReconcileRechecksOnlyRequestsThatCanStillBecomeEligible(t *testing.T) {
+	notLaunched := claimForFixture(t, "pending")
+	notLaunched.Status.ProviderID = ""
+	malformed := bootstrapCSR([]byte("not a certificate request"))
+
+	api, double := newKubeAPIDouble(t)
+	double.sarAllowed = true
+	controller := newTestController(t, api, identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIncarnation, error) {
+		return liveIncarnation(), nil
+	}))
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{notLaunched}}
+
+	result, err := controller.Reconcile(context.Background(), bootstrapCSR(nodeRequest(t, attestationVM.Name)))
+	require.NoError(t, err)
+	require.Equal(t, csrRecheckInterval, result.RequeueAfter, "the claim may still launch")
+
+	result, err = controller.Reconcile(context.Background(), malformed)
+	require.NoError(t, err)
+	require.Zero(t, result, "a request that can never be valid is not queued again")
+	require.Empty(t, double.recordedApprovals())
+}
+
+// TestReconcileBoundsEachRequestIndependently gives every request its own deadline
+// that is released before the next one starts.
 func TestReconcileBoundsEachRequestIndependently(t *testing.T) {
 	first := legacyCSR(legacyRequestPEM(t, nil))
 	second := first.DeepCopy()
@@ -160,9 +196,11 @@ func TestReconcileBoundsEachRequestIndependently(t *testing.T) {
 		return liveIncarnation(), nil
 	})
 	controller := NewController(api, provider, disabledPolicy())
-	controller.client = &csrReadClient{requests: []*certv1.CertificateSigningRequest{first, second}, claims: []karpv1.NodeClaim{launchedLegacyClaim()}}
-	_, err := controller.Reconcile(context.Background())
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{launchedLegacyClaim()}}
+	_, err := controller.Reconcile(context.Background(), first)
 	require.ErrorIs(t, err, context.DeadlineExceeded)
+	_, err = controller.Reconcile(context.Background(), second)
+	require.NoError(t, err)
 	approvals := double.recordedApprovals()
 	require.Len(t, approvals, 1)
 	require.Equal(t, second.Name, approvals[0].Name)
@@ -176,17 +214,18 @@ func TestReconcileReportsApprovalConflict(t *testing.T) {
 	controller := newTestController(t, api, identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIncarnation, error) {
 		return liveIncarnation(), nil
 	}))
-	controller.client = &csrReadClient{request: bootstrapCSR(nodeRequest(t, attestationVM.Name)), claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
 
-	_, err := controller.Reconcile(context.Background())
+	result, err := controller.Reconcile(context.Background(), bootstrapCSR(nodeRequest(t, attestationVM.Name)))
 	require.Error(t, err, "a lost approval race is reported and retried against the reloaded request")
+	require.Zero(t, result)
 	require.Empty(t, double.recordedApprovals())
 }
 
+// csrReadClient serves the NodeClaim reads and records the NodeClaim patches of
+// the controller under test.
 type csrReadClient struct {
 	client.Client
-	request    *certv1.CertificateSigningRequest
-	requests   []*certv1.CertificateSigningRequest
 	claims     []karpv1.NodeClaim
 	claimError error
 	patched    []*karpv1.NodeClaim
@@ -202,23 +241,14 @@ func (c *csrReadClient) Patch(_ context.Context, obj client.Object, _ client.Pat
 }
 
 func (c *csrReadClient) List(_ context.Context, list client.ObjectList, _ ...client.ListOption) error {
-	switch objects := list.(type) {
-	case *certv1.CertificateSigningRequestList:
-		requests := c.requests
-		if c.request != nil {
-			requests = []*certv1.CertificateSigningRequest{c.request}
-		}
-		for _, request := range requests {
-			objects.Items = append(objects.Items, *request.DeepCopy())
-		}
-	case *karpv1.NodeClaimList:
-		if c.claimError != nil {
-			return c.claimError
-		}
-		objects.Items = c.claims
-	default:
+	objects, ok := list.(*karpv1.NodeClaimList)
+	if !ok {
 		return fmt.Errorf("unexpected list type %T", list)
 	}
+	if c.claimError != nil {
+		return c.claimError
+	}
+	objects.Items = c.claims
 	return nil
 }
 
@@ -355,10 +385,10 @@ func TestReconcileRecordsEnrollmentOnlyForApprovedBootstrap(t *testing.T) {
 			double.sarAllowed = true
 			controller := newTestController(t, api, identity)
 			controller.now = func() time.Time { return enrolledAt }
-			reads := &csrReadClient{request: tt.csr(t), claims: tt.claims}
+			reads := &csrReadClient{claims: tt.claims}
 			controller.client = reads
 
-			_, err := controller.Reconcile(context.Background())
+			_, err := controller.Reconcile(context.Background(), tt.csr(t))
 			require.NoError(t, err)
 
 			if !tt.record {
@@ -380,13 +410,10 @@ func TestReconcileRecordsNoEnrollmentWhenApprovalFails(t *testing.T) {
 	controller := newTestController(t, api, identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIncarnation, error) {
 		return liveIncarnation(), nil
 	}))
-	reads := &csrReadClient{
-		request: bootstrapCSR(nodeRequest(t, attestationVM.Name)),
-		claims:  []karpv1.NodeClaim{claimForFixture(t, "pending")},
-	}
+	reads := &csrReadClient{claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}}
 	controller.client = reads
 
-	_, err := controller.Reconcile(context.Background())
+	_, err := controller.Reconcile(context.Background(), bootstrapCSR(nodeRequest(t, attestationVM.Name)))
 	require.Error(t, err)
 	require.Empty(t, reads.patched, "a claim must not look enrolled while its certificate request is unapproved")
 }
@@ -418,10 +445,10 @@ func TestReconcileRetriesMissedEnrollmentOnlyForOwnApprovals(t *testing.T) {
 				t.Error("a decided request must not be attested again")
 				return nil, errors.New("unexpected identity lookup")
 			}))
-			reads := &csrReadClient{request: tt.csr, claims: []karpv1.NodeClaim{tt.claim}}
+			reads := &csrReadClient{claims: []karpv1.NodeClaim{tt.claim}}
 			controller.client = reads
 
-			_, err := controller.Reconcile(context.Background())
+			_, err := controller.Reconcile(context.Background(), tt.csr)
 			require.NoError(t, err)
 			require.Empty(t, double.recordedApprovals(), "the approval loop must not reapprove a decided request")
 			if tt.record {
@@ -432,4 +459,32 @@ func TestReconcileRetriesMissedEnrollmentOnlyForOwnApprovals(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReconcileReportsFailedEnrollmentRecord keeps a failed annotation write on the
+// request's own retry, both right after the approval and for the already approved
+// request that the retry reads back.
+func TestReconcileReportsFailedEnrollmentRecord(t *testing.T) {
+	identity := identityProviderFunc(func(context.Context, string, string) (*instance.InstanceIncarnation, error) {
+		return liveIncarnation(), nil
+	})
+	patchErr := errors.New("nodeclaim patch conflict")
+
+	api, double := newKubeAPIDouble(t)
+	double.sarAllowed = true
+	controller := newTestController(t, api, identity)
+	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{claimForFixture(t, "pending")}, patchError: patchErr}
+
+	request := bootstrapCSR(nodeRequest(t, attestationVM.Name))
+	result, err := controller.Reconcile(context.Background(), request)
+	require.ErrorIs(t, err, patchErr)
+	require.Zero(t, result)
+	require.Len(t, double.recordedApprovals(), 1, "the approval stands; only the record is retried")
+
+	// The retry sees the request this controller approved and must not reapprove it.
+	approved := request.DeepCopy()
+	approved.Status.Conditions = []certv1.CertificateSigningRequestCondition{{Type: certv1.CertificateApproved, Status: "True", Reason: autoApproverReason}}
+	_, err = controller.Reconcile(context.Background(), approved)
+	require.ErrorIs(t, err, patchErr)
+	require.Len(t, double.recordedApprovals(), 1)
 }
