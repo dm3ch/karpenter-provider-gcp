@@ -175,6 +175,14 @@ func TestGCENodeClassCRDRejectsReservedMetadataKeys(t *testing.T) {
 	require.NotContains(t, crdText, `'serial-port-logging-enable'`, "non-reserved metadata keys must remain freeform")
 }
 
+func TestGCENodeClassCRDRejectsTheNodeClaimOwnershipLabel(t *testing.T) {
+	for _, key := range []string{"karpenter.k8s.gcp/nodeclaim-uid", "karpenter-k8s-gcp-nodeclaim-uid"} {
+		requireRejected(t, map[string]any{"labels": map[string]any{key: "spoofed"}},
+			"restricted tag matching karpenter.k8s.gcp/nodeclaim-uid")
+	}
+	requireAdmitted(t, map[string]any{"labels": map[string]any{"team": "platform"}})
+}
+
 func TestGCENodeClassCRDSubnetRangeNamesMutuallyExclusive(t *testing.T) {
 	crd, err := os.ReadFile(crdPath())
 	require.NoError(t, err)

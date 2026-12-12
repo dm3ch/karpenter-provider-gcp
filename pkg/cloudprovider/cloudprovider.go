@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/awslabs/operatorpkg/status"
@@ -110,11 +111,13 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 	if err != nil {
 		return nil, err
 	}
-	if readinessErr != nil {
-		instanceType, err = c.applyAdoptedNodeOverlay(ctx, nodeClaim, instanceType)
-		if err != nil {
-			return nil, err
-		}
+	instanceType, err = c.applyAdoptedNodeOverlay(ctx, nodeClaim, instanceType, readinessErr != nil)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := checkLaunchableIncarnation(nodeClaim, inst); err != nil {
+		return nil, err
 	}
 
 	nc := c.instanceToNodeClaim(inst, instanceType)
@@ -142,8 +145,30 @@ func (c *CloudProvider) recordNodeLabels(nc *karpv1.NodeClaim, inst *instance.In
 	nc.Annotations = lo.Assign(nc.Annotations, map[string]string{v1alpha1.AnnotationNodeLabels: metadata.Labels(labels).String()})
 }
 
-func (c *CloudProvider) applyAdoptedNodeOverlay(ctx context.Context, nodeClaim *karpv1.NodeClaim, instanceType *cloudprovider.InstanceType) (*cloudprovider.InstanceType, error) {
-	if instanceType == nil || !karpoptions.FromContext(ctx).FeatureGates.NodeOverlay {
+// checkLaunchableIncarnation refuses to return a NodeClaim for a VM whose numeric
+// ID is unknown. Get, List and Adopt still surface VMs launched before the
+// ownership label existed so they can be cleaned up and keep renewing, but a claim
+// must not be marked launched without an incarnation to record. An unlabelled VM
+// replaces the claim at once: a claim left without a provider ID blocks
+// provisioning for every NodePool until core's launch timeout. Core overwrites a
+// recorded annotation with the returned one, so a stale value needs no check here.
+func checkLaunchableIncarnation(nodeClaim *karpv1.NodeClaim, inst *instance.Instance) error {
+	if inst.NumericID == 0 {
+		// Avoid blocking dynamic provisioning until the launch timeout.
+		if inst.Labels[utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey)] == "" {
+			return cloudprovider.NewInsufficientCapacityError(fmt.Errorf(
+				"InstanceIncarnationUnknown: instance %q has no NodeClaim UID label", inst.Name))
+		}
+		return cloudprovider.NewCreateError(
+			fmt.Errorf("instance %s has no trusted numeric instance ID for NodeClaim %s", inst.Name, nodeClaim.Name),
+			"InstanceIncarnationUnknown",
+			"Waiting for the numeric ID of the instance owned by this NodeClaim")
+	}
+	return nil
+}
+
+func (c *CloudProvider) applyAdoptedNodeOverlay(ctx context.Context, nodeClaim *karpv1.NodeClaim, instanceType *cloudprovider.InstanceType, adopted bool) (*cloudprovider.InstanceType, error) {
+	if !adopted || instanceType == nil || !karpoptions.FromContext(ctx).FeatureGates.NodeOverlay {
 		return instanceType, nil
 	}
 	nodePoolName, ok := nodeClaim.Labels[karpv1.NodePoolLabelKey]
@@ -543,6 +568,10 @@ func (c *CloudProvider) instanceToNodeClaim(i *instance.Instance, instanceType *
 	// enter the cache or appear in List().
 	if v, ok := i.Labels[utils.LabelClusterLocationKey]; ok {
 		labels[utils.LabelClusterLocationKey] = v
+	}
+
+	if i.NumericID != 0 {
+		annotations[v1alpha1.AnnotationInstanceNumericID] = strconv.FormatUint(i.NumericID, 10)
 	}
 
 	nodeClaim.Labels = labels
