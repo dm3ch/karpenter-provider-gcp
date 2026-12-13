@@ -97,6 +97,7 @@ func imagesReadyNodeClass(images ...v1alpha1.Image) *v1alpha1.GCENodeClass {
 		Status:     v1alpha1.GCENodeClassStatus{Images: images},
 	}
 	nodeClass.StatusConditions().SetTrue(v1alpha1.ConditionTypeImagesReady)
+	nodeClass.StatusConditions().SetTrue(v1alpha1.ConditionTypeNodePoolTemplateReady)
 	return nodeClass
 }
 
@@ -386,14 +387,19 @@ func TestCreateWithPartialImages(t *testing.T) {
 		require.Zero(t, got.insertions)
 	})
 
-	for _, readiness := range []string{"false", "unknown"} {
-		t.Run(readiness+" image readiness", func(t *testing.T) {
+	for _, tc := range []struct{ condition, readiness string }{
+		{v1alpha1.ConditionTypeImagesReady, "false"},
+		{v1alpha1.ConditionTypeImagesReady, "unknown"},
+		{v1alpha1.ConditionTypeNodePoolTemplateReady, "false"},
+	} {
+		readiness := tc.readiness
+		t.Run(readiness+" "+tc.condition, func(t *testing.T) {
 			t.Parallel()
 			class := nodeClass.DeepCopy()
 			if readiness == "false" {
-				class.StatusConditions().SetFalse(v1alpha1.ConditionTypeImagesReady, "ImageLookupFailed", "lookup failed")
+				class.StatusConditions().SetFalse(tc.condition, "ImageLookupFailed", "lookup failed")
 			} else {
-				class.StatusConditions().SetUnknown(v1alpha1.ConditionTypeImagesReady)
+				class.StatusConditions().SetUnknown(tc.condition)
 			}
 			adopted := run(t, true, false, class)
 			require.NoError(t, adopted.err)

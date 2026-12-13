@@ -19,14 +19,18 @@ package nodepooltemplate
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/compute/v1"
 	"google.golang.org/api/container/v1"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/option"
 )
 
@@ -303,4 +307,80 @@ func TestEnsureKarpenterNodePoolTemplate_CreateError_IncludesSAName(t *testing.T
 
 	err := newProvider(t, srv, "").ensureKarpenterNodePoolTemplate(context.Background(), "bad-sa@developer.gserviceaccount.com")
 	require.ErrorContains(t, err, "bad-sa@developer.gserviceaccount.com")
+}
+
+func TestSyncStatus(t *testing.T) {
+	var status atomic.Value
+	status.Store("RUNNING")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if status.Load() == "503" {
+			http.Error(w, `{"error":{"code":503,"message":"backend unavailable"}}`, http.StatusServiceUnavailable)
+			return
+		}
+		singlePoolHandler(pool("bootstrap", status.Load().(string)))(w, r)
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+
+	t.Run("reports nothing before the first discovery", func(t *testing.T) {
+		synced, err := newProvider(t, srv, "bootstrap").SyncStatus(ctx)
+		require.False(t, synced)
+		require.NoError(t, err)
+	})
+
+	t.Run("an API error without a cached pool blocks", func(t *testing.T) {
+		status.Store("503")
+		p := newProvider(t, srv, "bootstrap")
+		require.Error(t, p.Sync(ctx))
+		synced, err := p.SyncStatus(ctx)
+		require.True(t, synced)
+		require.ErrorContains(t, err, "backend unavailable")
+	})
+
+	t.Run("discovery outcomes with a cached pool", func(t *testing.T) {
+		status.Store("RUNNING")
+		p := newProvider(t, srv, "bootstrap")
+		require.NoError(t, p.Sync(ctx))
+		synced, err := p.SyncStatus(ctx)
+		require.True(t, synced)
+		require.NoError(t, err)
+
+		status.Store("503")
+		require.Error(t, p.Sync(ctx))
+		p.ClusterInfo.Name = ""
+		require.Error(t, p.EnsureFallbackPool(ctx))
+		_, err = p.SyncStatus(ctx)
+		require.NoError(t, err, "a transient API error and a fallback failure are not reported while the cached pool is usable")
+
+		status.Store("ERROR")
+		require.Error(t, p.Sync(ctx))
+		status.Store("503")
+		for range 3 {
+			require.Error(t, p.Sync(ctx))
+			require.Error(t, p.EnsureFallbackPool(ctx))
+		}
+		_, err = p.SyncStatus(ctx)
+		require.EqualError(t, err, `clusterName is required but was empty; preferred pool "bootstrap" has status "ERROR" (must be RUNNING or RUNNING_WITH_ERROR)`,
+			"repeated cycles must not grow the message or replace a recorded pool failure with a transient one")
+
+		status.Store("RUNNING")
+		require.NoError(t, p.Sync(ctx))
+		_, err = p.SyncStatus(ctx)
+		require.NoError(t, err, "a successful discovery clears the previous error")
+	})
+}
+
+func TestIsTransientAPIError(t *testing.T) {
+	for name, tc := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"rate limited":  {err: &googleapi.Error{Code: http.StatusTooManyRequests}, want: true},
+		"network error": {err: &net.OpError{Op: "dial", Err: errors.New("connection refused")}, want: true},
+		"not found":     {err: &googleapi.Error{Code: http.StatusNotFound}, want: false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.Equal(t, tc.want, isTransientAPIError(tc.err))
+		})
+	}
 }

@@ -95,7 +95,7 @@ func (c *CloudProvider) Create(ctx context.Context, nodeClaim *karpv1.NodeClaim)
 	}
 
 	readinessErr := nodeClassReadinessError(nodeClass)
-	if readinessErr != nil && nodeClass.StatusConditions().IsTrue(v1alpha1.ConditionTypeImagesReady) {
+	if readinessErr != nil && nodeClass.StatusConditions().IsTrue(v1alpha1.ConditionTypeImagesReady, v1alpha1.ConditionTypeNodePoolTemplateReady) {
 		return nil, readinessErr
 	}
 

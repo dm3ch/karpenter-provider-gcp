@@ -13,6 +13,13 @@ On startup and every 12 minutes, Karpenter runs pool discovery:
 
 A pool is eligible when its status is `RUNNING` or `RUNNING_WITH_ERROR`. Pools in `PROVISIONING`, `STOPPING`, `ERROR`, or `RECONCILING` states are skipped.
 
+Each `GCENodeClass` reports this dependency through its status conditions:
+
+- `NodePoolTemplateReady=True` means discovery has an eligible source pool. Transient GKE API errors (server errors, rate limits, network errors) leave the condition unchanged while an earlier pool is selected.
+- `NodePoolTemplateReady=False` means discovery has no usable pool: the pinned pool is missing or not `RUNNING` or `RUNNING_WITH_ERROR`, no pool is eligible, a non-transient API error occurred, or the API failed before any pool was selected. The message holds the error, including a failed fallback pool creation, cut to 256 characters.
+- Until the first discovery after the controller starts, NodeClass status is not updated. A later discovery failure shows on the NodeClass at its next status refresh, within 5 minutes; while the condition is not `True`, each NodeClass rechecks every 15 seconds.
+- `Ready` aggregates `NodePoolTemplateReady` and `ImagesReady`. Karpenter launches new nodes from the NodeClass only while `Ready` is `True`; a NodeClaim whose VM already exists is still adopted.
+
 ## Pinning a specific pool
 
 Set the `DEFAULT_NODEPOOL_TEMPLATE_NAME` environment variable or Helm value to lock Karpenter to a specific pool:
@@ -122,7 +129,7 @@ Rolling back to the previous version will re-create the legacy pools automatical
 
 **Karpenter cannot find a bootstrap pool**
 
-Check controller logs for the discovery error:
+Check the `NodePoolTemplateReady` condition with `kubectl describe gcenodeclass`, then the controller logs for more context:
 
 ```sh
 kubectl logs -n karpenter-system -l app.kubernetes.io/name=karpenter | grep "bootstrap"

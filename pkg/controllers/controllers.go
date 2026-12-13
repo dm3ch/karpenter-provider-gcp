@@ -69,7 +69,7 @@ func NewController(
 	instanceProvider providerinstance.Provider,
 ) []controller.Controller {
 	controllers := []controller.Controller{
-		nodeclassstatus.NewController(kubeClient, imageProvider, gkeProvider, subnetProvider),
+		nodeclassstatus.NewController(kubeClient, imageProvider, gkeProvider, subnetProvider, nodePoolTemplateProvider),
 		nodepooltemplate.NewController(nodePoolTemplateProvider),
 		nodeclasstermination.NewController(kubeClient),
 		nodeclasshash.NewController(kubeClient),

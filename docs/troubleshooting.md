@@ -88,6 +88,8 @@ kubectl describe gcenodeclass <name>
 
 Check `status.conditions`. The `ImagesReady` condition shows whether Karpenter can resolve the configured image.
 
+The `NodePoolTemplateReady` condition shows whether bootstrap pool discovery succeeded. When it is `False` with reason `NodePoolTemplateNotReady`, the message holds the discovery error, for example a pinned pool that is missing or not `RUNNING` or `RUNNING_WITH_ERROR`. See [Bootstrap pool](bootstrap-pool.md).
+
 Use the condition message and [available-image commands](image-management.md#finding-available-versions) to distinguish configuration errors from publication delays:
 
 | Reason                  | Meaning                                                                                  | Action / retry                                                                                                         |

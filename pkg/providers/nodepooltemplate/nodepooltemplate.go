@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"sort"
 	"sync"
@@ -37,6 +38,8 @@ type Provider interface {
 	Sync(ctx context.Context) error
 	// EnsureFallbackPool creates the karpenter-fallback pool if it does not already exist.
 	EnsureFallbackPool(ctx context.Context) error
+	// SyncStatus reports whether discovery has run since startup and, if no usable pool is available, why.
+	SyncStatus(ctx context.Context) (synced bool, err error)
 	// GetSourceTemplateMetadata returns metadata from the instance template that the selected
 	// source pool is currently running.
 	GetSourceTemplateMetadata(ctx context.Context) (*compute.Metadata, error)
@@ -46,6 +49,10 @@ type DefaultProvider struct {
 	mu sync.RWMutex
 	// sourcePoolName is the currently selected bootstrap source pool.
 	sourcePoolName string
+	// discoveryErr is the error of the most recent discovery that left no usable pool.
+	discoveryErr error
+	// fallbackErr is the error of the fallback pool creation that followed discoveryErr.
+	fallbackErr error
 	// lastTemplateName is the name of the instance template most recently resolved for
 	// sourcePoolName. Only used to log template rotations once instead of on every resolution.
 	lastTemplateName string
@@ -100,12 +107,20 @@ func NewDefaultProvider(_ context.Context, computeService *compute.Service, cont
 func (p *DefaultProvider) Sync(ctx context.Context) error {
 	selected, err := p.discoverSourcePool(ctx)
 	if err != nil {
+		p.mu.Lock()
+		if p.sourcePoolName == "" || !isTransientAPIError(err) {
+			p.discoveryErr = err
+			p.fallbackErr = nil
+		}
+		p.mu.Unlock()
 		return err
 	}
 
 	p.mu.Lock()
 	prev := p.sourcePoolName
 	p.sourcePoolName = selected
+	p.discoveryErr = nil
+	p.fallbackErr = nil
 	p.mu.Unlock()
 
 	if prev != selected {
@@ -116,7 +131,33 @@ func (p *DefaultProvider) Sync(ctx context.Context) error {
 
 // EnsureFallbackPool creates the karpenter-fallback pool if it does not already exist.
 func (p *DefaultProvider) EnsureFallbackPool(ctx context.Context) error {
-	return p.ensureKarpenterNodePoolTemplate(ctx, p.defaultServiceAccount)
+	err := p.ensureKarpenterNodePoolTemplate(ctx, p.defaultServiceAccount)
+	p.mu.Lock()
+	if p.discoveryErr != nil {
+		p.fallbackErr = err
+	}
+	p.mu.Unlock()
+	return err
+}
+
+// isTransientAPIError reports whether err is a GKE API failure that a later discovery is expected to resolve.
+func isTransientAPIError(err error) bool {
+	if apiErr, ok := errors.AsType[*googleapi.Error](err); ok {
+		return apiErr.Code >= http.StatusInternalServerError || apiErr.Code == http.StatusTooManyRequests
+	}
+	var netErr net.Error
+	return errors.As(err, &netErr)
+}
+
+// SyncStatus reports whether discovery has run since startup and, if no usable pool is available, why.
+func (p *DefaultProvider) SyncStatus(_ context.Context) (bool, error) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	synced := p.sourcePoolName != "" || p.discoveryErr != nil
+	if p.fallbackErr != nil {
+		return synced, fmt.Errorf("%w; %w", p.fallbackErr, p.discoveryErr)
+	}
+	return synced, p.discoveryErr
 }
 
 // isPoolEligible returns true for statuses that mean the pool's instance template is
