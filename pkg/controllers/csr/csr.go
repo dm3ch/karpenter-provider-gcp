@@ -68,10 +68,16 @@ const (
 	// csrRequestTimeout bounds one attempt for one request, including its remote
 	// reads and the approval write.
 	csrRequestTimeout = 30 * time.Second
-	// csrRecheckInterval is how soon a request that is not approvable yet is
-	// looked at again, for example because its NodeClaim has not launched. Only the
-	// request's own events otherwise queue it.
-	csrRecheckInterval = 30 * time.Second
+	// csrRecheckMin is the first wait before a request that is not approvable yet
+	// is looked at again. A kubelet asks for its certificate only after the VM has
+	// booted, so the usual reason is a short race such as the NodeClaim's launch
+	// not being visible yet, which resolves in seconds.
+	csrRecheckMin = 2 * time.Second
+	// csrRecheckWindow ends the rechecks. Neither side waits longer for an initial
+	// enrollment: the kubelet gives up on a CSR after 15 minutes
+	// (certificateWaitTimeout in client-go) and Karpenter deletes a claim that has
+	// not registered after 15 minutes (registrationTimeout).
+	csrRecheckWindow = 15 * time.Minute
 )
 
 var (
@@ -174,8 +180,8 @@ func isBootstrapRequester(username string) bool {
 
 // reconcileCSR runs one attempt, including its approval write. A temporary
 // failure is returned so the request retries with its own backoff; a request that
-// is not eligible yet is looked at again after csrRecheckInterval, unless its own
-// content rules it out.
+// is not eligible yet is looked at again on a delay that grows with its age (see
+// recheckAfter), unless its own content rules it out.
 func (c *Controller) reconcileCSR(ctx context.Context, csr *certv1.CertificateSigningRequest) (reconcile.Result, error) {
 	log.FromContext(ctx).Info("reconciling CSR", "name", csr.Name)
 	subresource, enrolled, err := c.authorizeKubeletClientCSR(ctx, csr)
@@ -187,7 +193,7 @@ func (c *Controller) reconcileCSR(ctx context.Context, csr *certv1.CertificateSi
 		if _, invalid := errors.AsType[*invalidRequestError](err); invalid {
 			return reconcile.Result{}, nil
 		}
-		return reconcile.Result{RequeueAfter: csrRecheckInterval}, nil
+		return reconcile.Result{RequeueAfter: c.recheckAfter(csr)}, nil
 	}
 
 	log.FromContext(ctx).Info("approving kubelet client CSR", "name", csr.Name, "username", csr.Spec.Username, "subresource", subresource)
@@ -208,6 +214,25 @@ func (c *Controller) reconcileCSR(ctx context.Context, csr *certv1.CertificateSi
 		return reconcile.Result{}, c.recordEnrollment(ctx, enrolled)
 	}
 	return reconcile.Result{}, nil
+}
+
+// recheckAfter returns how long to wait before looking again at a request that
+// is not approvable yet, or zero when the request is too old to be enrolled. The
+// delay is half the request's age, at least csrRecheckMin, so a request is tried
+// quickly while a short race can still resolve, then ever more rarely. Every
+// attempt can cost several remote reads, so a request that never becomes
+// approvable costs about 15 attempts in total instead of a fixed-rate poll for as
+// long as the request exists. The age comes from the request itself, so nothing
+// is kept between attempts and the wait survives a controller restart.
+func (c *Controller) recheckAfter(csr *certv1.CertificateSigningRequest) time.Duration {
+	var age time.Duration
+	if !csr.CreationTimestamp.IsZero() {
+		age = c.now().Sub(csr.CreationTimestamp.Time)
+	}
+	if age >= csrRecheckWindow {
+		return 0
+	}
+	return max(csrRecheckMin, age/2)
 }
 
 // recordEnrollment writes the kubelet-enrolled-at annotation on a NodeClaim whose

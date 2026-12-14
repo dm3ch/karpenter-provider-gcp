@@ -180,8 +180,10 @@ kubectl get csr
 Pending CSRs for Karpenter nodes should be approved automatically. If they are stuck in `Pending`, check the Karpenter controller logs for CSR-related errors (the reason a CSR was not approved is logged at debug level) and verify:
 
 - the controller has the `certificates.k8s.io` RBAC permission to approve CSRs and, for legacy requests, the `authorization.k8s.io` permission to create `subjectaccessreviews`;
-- for a `kubelet` (legacy) request, the cluster really has Shielded GKE Nodes disabled and the controller can read the cluster (`container.clusters.get`). An enabled, absent or unreadable setting leaves the request pending, and the debug log names the reason. Re-check after changing the cluster setting: the controller reads it again on every attempt;
+- for a `kubelet` (legacy) request, the cluster really has Shielded GKE Nodes disabled and the controller can read the cluster (`container.clusters.get`). An enabled, absent or unreadable setting leaves the request pending, and the debug log names the reason. The controller reads it again on every attempt, but only for the first 15 minutes of the request's life (the kubelet gives up on it then): after changing the setting, wait for the kubelet's next request;
 - the NodeClaim has the `karpenter.k8s.gcp/instance-numeric-id` annotation and its VM carries the NodeClaim UID label. Claims launched by an earlier release have neither, so a legacy request for them stays pending; replace them. A VM created before this release is also no longer adopted by a new NodeClaim: its create reports `InstanceIncarnationUnknown` until the stale VM is deleted.
+
+The controller checks a request that is not approvable yet again after 2 seconds, then after half its age, and stops when the request is 15 minutes old, because the kubelet then gives up on it and asks with a new request.
 
 ---
 

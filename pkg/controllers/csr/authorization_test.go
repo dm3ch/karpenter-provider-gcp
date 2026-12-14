@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	authorizationv1 "k8s.io/api/authorization/v1"
 	certv1 "k8s.io/api/certificates/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -150,8 +151,9 @@ func TestReconcileSkipsUnrelatedRequestsBeforeReadingClaims(t *testing.T) {
 }
 
 // TestReconcileRechecksOnlyRequestsThatCanStillBecomeEligible keeps a request that
-// arrived before its NodeClaim launched on a bounded recheck, while a request whose
-// own content rules it out, or one that is decided, leaves the queue.
+// arrived before its NodeClaim launched on a bounded recheck that slows down as it
+// ages and ends with the enrollment window, while a request whose own content rules
+// it out, or one that is decided, leaves the queue.
 func TestReconcileRechecksOnlyRequestsThatCanStillBecomeEligible(t *testing.T) {
 	notLaunched := claimForFixture(t, "pending")
 	notLaunched.Status.ProviderID = ""
@@ -164,9 +166,34 @@ func TestReconcileRechecksOnlyRequestsThatCanStillBecomeEligible(t *testing.T) {
 	}))
 	controller.client = &csrReadClient{claims: []karpv1.NodeClaim{notLaunched}}
 
+	now := time.Date(2026, time.December, 1, 12, 0, 0, 0, time.UTC)
+	controller.now = func() time.Time { return now }
+	request := func(age time.Duration) *certv1.CertificateSigningRequest {
+		csr := bootstrapCSR(nodeRequest(t, attestationVM.Name))
+		csr.CreationTimestamp = metav1.NewTime(now.Add(-age))
+		return csr
+	}
+
+	for _, tc := range []struct {
+		age  time.Duration
+		want time.Duration
+	}{
+		{age: 0, want: csrRecheckMin},
+		{age: time.Second, want: csrRecheckMin},
+		{age: time.Minute, want: 30 * time.Second},
+		{age: 10 * time.Minute, want: 5 * time.Minute},
+		{age: csrRecheckWindow - time.Second, want: (csrRecheckWindow - time.Second) / 2},
+		{age: csrRecheckWindow, want: 0},
+		{age: time.Hour, want: 0},
+	} {
+		result, err := controller.Reconcile(context.Background(), request(tc.age))
+		require.NoError(t, err)
+		require.Equal(t, tc.want, result.RequeueAfter, "request age %s", tc.age)
+	}
+
 	result, err := controller.Reconcile(context.Background(), bootstrapCSR(nodeRequest(t, attestationVM.Name)))
 	require.NoError(t, err)
-	require.Equal(t, csrRecheckInterval, result.RequeueAfter, "the claim may still launch")
+	require.Equal(t, csrRecheckMin, result.RequeueAfter, "a request without a creation time starts the window")
 
 	result, err = controller.Reconcile(context.Background(), malformed)
 	require.NoError(t, err)
