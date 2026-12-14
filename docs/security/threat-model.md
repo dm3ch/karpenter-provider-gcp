@@ -52,7 +52,7 @@ A node or a holder of bootstrap credentials requests the certificate of another 
 
 A tampered controller image or chart, or a malicious or vulnerable dependency, runs with the privileges in T3 and the controller's RBAC.
 
-- **Mitigations.** Protected branches and a signed-tag-only release process, signed and attested artifacts that operators can verify (see the [installation guide](../getting-started/installation.md)), and automated dependency and vulnerability checks in CI.
+- **Mitigations.** Protected branches and a signed-tag-only release process, signed and attested artifacts that operators can verify (see the [installation guide](../getting-started/installation.md)), automated dependency and vulnerability checks in CI, and an attested OpenVEX document per release that records vulnerabilities declared non-exploitable (see [vulnerability management](vulnerability-management.md#vex)).
 - **Status: partially mitigated.** Protection holds only to the extent operators verify signatures. Residual risk is a compromise of maintainer accounts, GitHub Actions or signing keys. Transitive dependencies, third-party Actions and the optional node-problem-detector chart remain a trust decision.
 
 ### T3: Theft or misuse of the controller's Google credentials

@@ -1,0 +1,82 @@
+name: VEX
+
+# Generates the OpenVEX document of a published release from the templates in
+# .openvex/templates at the release tag, attests it and attaches it to the
+# GitHub release. RELEASE.md publishes the release only after the image exists,
+# so the digest can be resolved here.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to generate the OpenVEX document for (vX.Y.Z)
+        required: true
+        type: string
+
+# Deny by default; the job grants only what it needs.
+permissions: {}
+
+concurrency:
+  # Serialize runs for the same release and never cancel one in flight.
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  openvex:
+    name: Release OpenVEX document
+    if: github.repository == 'karpenter-gcp/karpenter-provider-gcp'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # Upload the document to the GitHub release.
+      id-token: write # Attest the document (Sigstore OIDC).
+      attestations: write # Store the build-provenance attestation.
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      # The tag comes from a release event or a manual input: check it before use.
+      - name: Validate release tag
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || {
+            echo "Not a release tag: $RELEASE_TAG" >&2
+            exit 1
+          }
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+
+      - name: Resolve image digest
+        id: image
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:$RELEASE_TAG"
+          DIGEST=$(docker buildx imagetools inspect "$IMAGE" --format '{{.Manifest.Digest}}')
+          [[ "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]] || {
+            echo "Expected a sha256 digest for $IMAGE, got: $DIGEST" >&2
+            exit 1
+          }
+          echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
+
+      - name: Generate OpenVEX document
+        id: vex
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: |
+          FILE="$RUNNER_TEMP/karpenter-provider-gcp-$RELEASE_TAG.openvex.json"
+          hack/generate-vex.sh "$RELEASE_TAG" "$DIGEST" "$FILE"
+          hack/verify-vex.sh "$FILE"
+          echo "file=$FILE" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the document
+        uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: ${{ steps.vex.outputs.file }}
+
+      # No --clobber: a published release asset is never replaced.
+      - name: Attach the document to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FILE: ${{ steps.vex.outputs.file }}
+        run: gh release upload "$RELEASE_TAG" "$FILE" --repo "$GITHUB_REPOSITORY"

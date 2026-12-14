@@ -151,6 +151,17 @@ Review the draft at `https://github.com/karpenter-gcp/karpenter-provider-gcp/rel
 gh release edit vX.Y.0 --repo karpenter-gcp/karpenter-provider-gcp --draft=false
 ```
 
+Publishing starts the [VEX workflow](.github/workflows/vex.yaml), which attaches `karpenter-provider-gcp-vX.Y.0.openvex.json` to the release. It needs the published image, so publish the release only after step 4 succeeded. Confirm that the run succeeded and the asset is present, and verify its attestation:
+
+```bash
+DIR=$(mktemp -d)
+gh release download vX.Y.0 --repo karpenter-gcp/karpenter-provider-gcp \
+  --pattern '*.openvex.json' --dir "$DIR"
+gh attestation verify "$DIR/karpenter-provider-gcp-vX.Y.0.openvex.json" --repo karpenter-gcp/karpenter-provider-gcp
+```
+
+If the run failed, fix the cause and start it again from the Actions tab (`VEX`, **Run workflow**, tag `vX.Y.0`).
+
 ### 6. Validate on the e2e cluster
 
 Install the published chart and run e2e from the release branch (tests must match the released code):

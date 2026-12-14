@@ -16,8 +16,8 @@
     },
     {
       "id": "secrets-and-vex-sync",
-      "rule": "docs/security/secrets-management.md lists every secret and variable the workflows use, and docs/security/vulnerability-management.md with vex/*.openvex.json record how findings are suppressed and declared non-exploitable. Flag a PR that adds, removes or changes the use of a `secrets.*` or `vars.*` value other than GITHUB_TOKEN, or a GitHub environment, in `.github/workflows/**` without updating the inventory. Flag a PR that adds, changes or removes an `IgnoredVulns` entry in `hack/tools/osv-scanner.toml`, or another suppression of a third-party vulnerability, without the matching OpenVEX statement, or that adds, removes or weakens a required security check the policy lists. Do not flag changes to GITHUB_TOKEN permissions, action version bumps or unrelated workflow edits. When flagging, name the trigger and the page to update.",
-      "scope": [".github/workflows/**", "hack/tools/osv-scanner.toml", "vex/**", "docs/security/**"],
+      "rule": "docs/security/secrets-management.md lists every secret and variable the workflows use, and docs/security/vulnerability-management.md with .openvex/templates/*.json record how findings are suppressed and declared non-exploitable. Flag a PR that adds, removes or changes the use of a `secrets.*` or `vars.*` value other than GITHUB_TOKEN, or a GitHub environment, in `.github/workflows/**` without updating the inventory. Flag a PR that adds, changes or removes an `IgnoredVulns` entry in `hack/tools/osv-scanner.toml`, or another suppression of a third-party vulnerability, without the matching OpenVEX statement, or that adds, removes or weakens a required security check the policy lists. Do not flag changes to GITHUB_TOKEN permissions, action version bumps or unrelated workflow edits. When flagging, name the trigger and the page to update.",
+      "scope": [".github/workflows/**", "hack/tools/osv-scanner.toml", ".openvex/**", "docs/security/**"],
       "severity": "medium"
     },
     {

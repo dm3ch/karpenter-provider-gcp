@@ -1,12 +1,12 @@
 {
   "@context": "https://openvex.dev/ns/v0.2.0",
-  "@id": "https://github.com/karpenter-gcp/karpenter-provider-gcp/blob/main/vex/karpenter-provider-gcp.openvex.json",
+  "@id": "https://github.com/karpenter-gcp/karpenter-provider-gcp/blob/main/.openvex/templates/main.openvex.json",
   "author": "Karpenter GCP maintainers",
   "role": "Project maintainers",
   "timestamp": "2026-12-14T17:43:00Z",
   "last_updated": "2026-12-14T17:43:00Z",
   "version": 1,
-  "tooling": "Maintained by hand under docs/security/vulnerability-management.md; validated by hack/verify-vex.sh",
+  "tooling": "Maintained by hand under docs/security/vulnerability-management.md; release documents are generated from these templates with vexctl generate",
   "statements": [
     {
       "vulnerability": {
@@ -17,15 +17,7 @@
       "timestamp": "2026-11-27T00:00:00Z",
       "products": [
         {
-          "@id": "pkg:oci/karpenter-provider-gcp?repository_url=ghcr.io/karpenter-gcp/karpenter-provider-gcp",
-          "subcomponents": [
-            {
-              "@id": "pkg:golang/github.com/chrismellard/docker-credential-acr-env@v0.0.0-20230304212654-82a0ddb27589"
-            }
-          ]
-        },
-        {
-          "@id": "pkg:github/karpenter-gcp/karpenter-provider-gcp",
+          "@id": "pkg:oci/karpenter-provider-gcp",
           "subcomponents": [
             {
               "@id": "pkg:golang/github.com/chrismellard/docker-credential-acr-env@v0.0.0-20230304212654-82a0ddb27589"

@@ -53,7 +53,7 @@
     {
       "path": "docs/security/vulnerability-management.md",
       "description": "SCA and SAST thresholds, release gate, suppression rules and the VEX file; keep in sync with security checks and suppressions",
-      "scope": [".github/workflows/**", "hack/tools/osv-scanner.toml", "vex/**"]
+      "scope": [".github/workflows/**", "hack/tools/osv-scanner.toml", ".openvex/**"]
     },
     {
       "path": "docs/security/threat-model.md",

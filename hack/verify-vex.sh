@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# verify-vex.sh — Checks that every OpenVEX document under vex/ is well formed:
-# the required document and statement fields are present, statuses and
-# justifications use the OpenVEX v0.2.0 vocabulary, and each not_affected
-# statement explains why. Needs jq. Usage: hack/verify-vex.sh [file ...]
+# verify-vex.sh — Checks that every OpenVEX template under .openvex/templates/,
+# and the release document generated from them, is well formed: the required
+# document and statement fields are present, statuses and justifications use
+# the OpenVEX v0.2.0 vocabulary, and each not_affected statement explains why.
+# Needs jq. Usage: hack/verify-vex.sh [file ...]
+# Given files, it checks only those; without arguments it also dry-runs
+# hack/generate-vex.sh on the templates.
 set -euo pipefail
 
 command -v jq >/dev/null 2>&1 || {
@@ -12,10 +15,12 @@ command -v jq >/dev/null 2>&1 || {
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
+generate=0
 if [ "$#" -gt 0 ]; then
   files=("$@")
 else
-  files=(vex/*.openvex.json)
+  files=(.openvex/templates/*.json)
+  generate=1
 fi
 
 read -r -d '' FILTER <<'JQ' || true
@@ -49,4 +54,11 @@ for f in "${files[@]}"; do
     echo "ok: $f"
   fi
 done
+
+if [ "$generate" = 1 ] && [ "$status" = 0 ]; then
+  tmp=$(mktemp -d)
+  trap 'rm -rf "$tmp"' EXIT
+  hack/generate-vex.sh v0.0.0 "sha256:$(printf '0%.0s' {1..64})" "$tmp/release.openvex.json"
+  "$0" "$tmp/release.openvex.json" || status=1
+fi
 exit "$status"

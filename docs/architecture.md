@@ -76,7 +76,7 @@ With the detector enabled, a preempted Spot VM is reported as a node condition a
 
 ### Release and upgrade
 
-Maintainers publish a signed release tag. The release workflow builds and signs the controller image and charts as described in [RELEASE.md](../RELEASE.md). Operators verify and upgrade as described in the [installation](getting-started/installation.md) and [upgrade](getting-started/upgrading.md) guides.
+Maintainers publish a signed release tag. The release workflow builds and signs the controller image and charts as described in [RELEASE.md](../RELEASE.md). When the GitHub release is published, a second workflow attaches an attested OpenVEX document that states which reported vulnerabilities do not affect the released image (see [vulnerability management](security/vulnerability-management.md#vex)). Operators verify and upgrade as described in the [installation](getting-started/installation.md) and [upgrade](getting-started/upgrading.md) guides.
 
 ## Trust boundaries
 

@@ -79,7 +79,7 @@ verify: ## Verify code. Includes linting, formatting, etc
 verify-deadcode: ## Check for dead code using whole-program analysis
 	@output=$$(deadcode -test ./... 2>&1); if [ -n "$$output" ]; then echo "$$output"; exit 1; fi
 
-verify-vex: ## Validate the OpenVEX documents under vex/ (needs jq)
+verify-vex: ## Validate the OpenVEX templates under .openvex/ and a generated release document (needs jq)
 	hack/verify-vex.sh
 
 DOCS_FILES = $(shell find . -maxdepth 1 -type f -name "*.md") $(shell find docs proposals -name "*.md" ! -path "docs/reference/*" 2>/dev/null)

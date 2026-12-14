@@ -57,6 +57,9 @@ workflows:
         - 'cloudx-io/setup-go@main'
         - 'github/codeql-action@v4.39.4'
         - 'zizmorcore/zizmor-action@v0.8.1'
+    '.github/workflows/vex.yaml':
+        - 'actions/attest-build-provenance@v4.2.2'
+        - 'actions/checkout@v7.0.1'
 dependencies:
     'actions/attest-build-provenance@v4.2.2':
         ref: 'v4.2.2'
