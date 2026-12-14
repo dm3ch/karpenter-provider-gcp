@@ -885,7 +885,17 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	p := &DefaultProvider{projectID: "my-project"}
+	const bootImage = "https://www.googleapis.com/compute/v1/projects/gke-node-images/global/images/gke-cos"
+	var diskPaths []string
+	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		diskPaths = append(diskPaths, r.URL.Path)
+		if r.Method != http.MethodGet || r.URL.Path != "/projects/my-project/zones/us-west4-a/disks/karpenter-test-node" {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, &compute.Disk{Name: "karpenter-test-node", SourceImage: bootImage})
+	}))
+	p.projectID = "my-project"
 
 	gceInstance := &compute.Instance{
 		Id:                4567,
@@ -900,10 +910,8 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 		},
 		Disks: []*compute.AttachedDisk{
 			{
-				Boot: true,
-				InitializeParams: &compute.AttachedDiskInitializeParams{
-					SourceImage: "projects/gke-node-images/global/images/gke-cos",
-				},
+				Boot:   true,
+				Source: "https://www.googleapis.com/compute/v1/projects/my-project/zones/us-west4-a/disks/karpenter-test-node",
 			},
 		},
 	}
@@ -921,7 +929,8 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 	require.Equal(t, "us-west4-a", result.Location, "zone URL should be trimmed to zone name")
 	require.Equal(t, "n2-standard-8", result.Type, "machineType URL should be trimmed to type name")
 	require.Equal(t, "my-project", result.ProjectID)
-	require.Equal(t, "projects/gke-node-images/global/images/gke-cos", result.ImageID)
+	require.Equal(t, bootImage, result.ImageID, "instances.get omits initializeParams, so the image must come from the boot disk")
+	require.Equal(t, []string{"/projects/my-project/zones/us-west4-a/disks/karpenter-test-node"}, diskPaths)
 	require.Equal(t, karpv1.CapacityTypeSpot, result.CapacityType)
 	require.Equal(t, "RUNNING", result.Status, "status must reflect the actual instance state, not hardcoded PROVISIONING")
 	require.Equal(t, gceInstance.Labels, result.Labels)
@@ -932,6 +941,61 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 	expectedTime, err := time.Parse(time.RFC3339, "2025-10-31T11:09:17.350-07:00")
 	require.NoError(t, err)
 	require.Equal(t, expectedTime, result.CreationTime)
+}
+
+func TestResolveInstanceImage(t *testing.T) {
+	t.Parallel()
+
+	const launchedImage = "projects/gke-node-images/global/images/gke-cos"
+	bootDisk := &compute.AttachedDisk{Boot: true, Source: "projects/test-project/zones/us-central1-a/disks/karpenter-node"}
+	readBack := &compute.Instance{
+		Name:  "karpenter-node",
+		Zone:  "https://www.googleapis.com/compute/v1/projects/test-project/zones/us-central1-a",
+		Disks: []*compute.AttachedDisk{{Source: "projects/test-project/zones/us-central1-a/disks/data"}, bootDisk},
+	}
+
+	t.Run("a launch request keeps the image it was built with", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		launched := &compute.Instance{Disks: []*compute.AttachedDisk{{
+			Boot:             true,
+			InitializeParams: &compute.AttachedDiskInitializeParams{SourceImage: launchedImage},
+		}}}
+		require.Equal(t, launchedImage, p.resolveInstanceImage(context.Background(), launched))
+	})
+
+	t.Run("a VM read back takes the image of its boot disk", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/projects/test-project/zones/us-central1-a/disks/karpenter-node" {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, &compute.Disk{SourceImage: "https://www.googleapis.com/compute/v1/" + launchedImage})
+		}))
+		require.Equal(t, "https://www.googleapis.com/compute/v1/"+launchedImage, p.resolveInstanceImage(context.Background(), readBack))
+	})
+
+	t.Run("an unreadable boot disk leaves the image unknown", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			writeJSON(w, map[string]any{"error": map[string]any{"code": http.StatusForbidden, "message": "Required 'compute.disks.get' permission"}})
+		}))
+		require.Empty(t, p.resolveInstanceImage(context.Background(), readBack))
+	})
+
+	t.Run("a VM without a boot disk has no image", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		require.Empty(t, p.resolveInstanceImage(context.Background(), &compute.Instance{}))
+	})
 }
 
 func TestAdoptExistingInstance_UsesActualStatusNotProvisioning(t *testing.T) {

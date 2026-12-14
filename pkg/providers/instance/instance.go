@@ -475,7 +475,7 @@ func (p *DefaultProvider) adoptExistingInstance(ctx context.Context, existingIns
 		Type:         machineType,
 		Location:     zone,
 		ProjectID:    p.projectID,
-		ImageID:      resolveInstanceImage(existingInstance),
+		ImageID:      p.resolveInstanceImage(ctx, existingInstance),
 		CreationTime: parseCreationTime(existingInstance.CreationTimestamp),
 		CapacityType: capacityType,
 		Labels:       existingInstance.Labels,
@@ -642,7 +642,7 @@ func (p *DefaultProvider) createWithCapacityType(ctx context.Context, nodeClass 
 			Type:         lastPathSegment(instance.MachineType),
 			Location:     zone,
 			ProjectID:    p.projectID,
-			ImageID:      resolveInstanceImage(instance),
+			ImageID:      p.resolveInstanceImage(ctx, instance),
 			CreationTime: time.Now(),
 			CapacityType: resolveCapacityType(instance.Scheduling),
 			Tags:         instance.Labels,
@@ -816,17 +816,26 @@ func handleResourceNotReadyError(err error, retryable bool) (bool, error) {
 	return retryable, err
 }
 
-func resolveInstanceImage(instance *compute.Instance) string {
-	image, ok := lo.Find(instance.Disks, func(disk *compute.AttachedDisk) bool {
+// Compute Engine omits initializeParams when it returns a VM, so a VM read back has its boot disk read instead.
+func (p *DefaultProvider) resolveInstanceImage(ctx context.Context, instance *compute.Instance) string {
+	bootDisk, ok := lo.Find(instance.Disks, func(disk *compute.AttachedDisk) bool {
 		return disk.Boot
 	})
 	if !ok {
 		return ""
 	}
-	if image.InitializeParams == nil {
+	if bootDisk.InitializeParams != nil && bootDisk.InitializeParams.SourceImage != "" {
+		return bootDisk.InitializeParams.SourceImage
+	}
+	if bootDisk.Source == "" {
 		return ""
 	}
-	return image.InitializeParams.SourceImage
+	disk, err := p.computeService.Disks.Get(p.projectID, lastPathSegment(instance.Zone), lastPathSegment(bootDisk.Source)).Context(ctx).Do()
+	if err != nil {
+		log.FromContext(ctx).Error(err, "failed to read the boot image of instance", "instance", instance.Name, "disk", bootDisk.Source)
+		return ""
+	}
+	return disk.SourceImage
 }
 
 // getCapacityType selects spot if both constraints are flexible and there is an
@@ -1869,13 +1878,6 @@ func parseCreationTime(ts string) time.Time {
 	return parsed
 }
 
-func getBootImageID(inst *compute.Instance) string {
-	if len(inst.Disks) > 0 && inst.Disks[0].InitializeParams != nil {
-		return inst.Disks[0].InitializeParams.SourceImage
-	}
-	return ""
-}
-
 func resolveCapacityType(sched *compute.Scheduling) string {
 	if sched != nil && sched.ProvisioningModel == "SPOT" {
 		return karpv1.CapacityTypeSpot
@@ -2047,7 +2049,6 @@ func (p *DefaultProvider) syncInstances(ctx context.Context) error {
 					Type:         inst.MachineType[strings.LastIndex(inst.MachineType, "/")+1:], // just for matching "e2-standard-2"
 					Location:     zone,
 					ProjectID:    p.projectID,
-					ImageID:      getBootImageID(inst),
 					CreationTime: parseCreationTime(inst.CreationTimestamp),
 					CapacityType: resolveCapacityType(inst.Scheduling),
 					Labels:       inst.Labels,

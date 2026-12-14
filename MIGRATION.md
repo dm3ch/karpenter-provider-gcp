@@ -8,6 +8,12 @@
 
 New VMs carry a `karpenter-k8s-gcp-nodeclaim-uid` label with the NodeClaim UID, and the claim records the VM's numeric Compute Engine ID in `karpenter.k8s.gcp/instance-numeric-id`, so a VM recreated under the same name can be told apart from the one Karpenter launched. A same-named VM that belongs to another NodeClaim is no longer adopted. A NodeClaim still mid-launch when you upgrade can find a VM from the earlier release, which has no label, and does not adopt it: its create reports `InstanceIncarnationUnknown` as an insufficient-capacity error, Karpenter deletes the claim at once, and a new claim launches a new VM; see [troubleshooting](docs/troubleshooting.md#nodeclaim-is-replaced-at-launch-with-instanceincarnationunknown). Nodes launched by an earlier release are not changed or replaced, but until they are replaced they carry no VM ID and cannot use the attested enrollment added later in this stack.
 
+### Adopted VMs keep their boot image: `compute.disks.get` required
+
+When a launch is retried and Karpenter adopts the VM from the earlier attempt, it now reads that VM's boot image from its boot disk, because Compute Engine does not return the image on `instances.get` or `instances.list`. Previously the NodeClaim got an empty `status.imageID` and was replaced with `ImageDrift` right after launch. A NodeClaim whose image is unknown is no longer reported as image-drifted.
+
+**Action required:** update the controller's custom IAM role from [`deploy/iam/karpenter-controller-role.yaml`](deploy/iam/karpenter-controller-role.yaml) to add `compute.disks.get` before upgrading. Without it, provisioning still succeeds, but an adopted VM's NodeClaim has no `status.imageID` and is not replaced when its image drifts.
+
 ## v0.9.0
 
 ### Upgrading from v0.8.0 or earlier: CSR approval is restricted
