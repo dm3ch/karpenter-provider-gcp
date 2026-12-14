@@ -14,6 +14,16 @@ When a launch is retried and Karpenter adopts the VM from the earlier attempt, i
 
 **Action required:** update the controller's custom IAM role from [`deploy/iam/karpenter-controller-role.yaml`](deploy/iam/karpenter-controller-role.yaml) to add `compute.disks.get` before upgrading. Without it, provisioning still succeeds, but an adopted VM's NodeClaim has no `status.imageID` and is not replaced when its image drifts.
 
+### Kubelet enrollment on clusters with Shielded GKE Nodes disabled
+
+With Shielded GKE Nodes disabled, GKE nodes enroll as the legacy `kubelet` requester without a TPM proof. The controller now approves this only for the initial enrollment of one launched, unregistered NodeClaim whose live VM matches the numeric instance ID recorded on the claim and carries its NodeClaim UID label, only while a fresh read of the cluster setting (existing `container.clusters.get`) says disabled, and only if the original requester is allowed to `create certificatesigningrequests/nodeclient`. This is weaker than a TPM proof: the VM association does not show who sent the request, and a holder of the shared credential can ask for another eligible pending claim. See the [CSR approval contract](docs/security/csr-approval.md#legacy-bootstrap-with-shielded-gke-nodes-disabled).
+
+Nothing changes for clusters with Shielded GKE Nodes enabled: the `kubelet-nodepool-bootstrap`, `kubelet-bootstrap` and self-renewal approvals are unchanged, and no node is replaced.
+
+- The chart adds `create` on `subjectaccessreviews` to the controller's ClusterRole. If you manage RBAC yourself, add it. No GCP IAM change is needed.
+- New VMs carry a NodeClaim UID label and the claim records the VM ID in `karpenter.k8s.gcp/instance-numeric-id`. Claims and VMs created earlier have neither, so a legacy request for them stays pending, and an unlabelled VM is no longer adopted by a new claim (`InstanceIncarnationUnknown`). There is no backfill.
+- **Not validated** on real GKE: the legacy path (it has unit tests only), certificate rotation and drain-time re-enrollment. See [Proposal 0015](proposals/0015-gce-instance-bound-csr-approval.md).
+
 ## v0.9.0
 
 ### Upgrading from v0.8.0 or earlier: CSR approval is restricted
