@@ -316,6 +316,21 @@ resources:
 
 See [`examples/nodeclass/hugepages-gcenodeclass.yaml`](https://github.com/karpenter-gcp/karpenter-provider-gcp/blob/main/examples/nodeclass/hugepages-gcenodeclass.yaml) for a complete GCENodeClass and NodeOverlay, and [Manage HugePages](https://kubernetes.io/docs/tasks/manage-hugepages/scheduling-hugepages/) for how pods consume hugepages.
 
+## Kernel parameters (sysctls)
+
+Set `spec.linuxNodeConfig.sysctls` to set kernel parameters on the nodes that the GCENodeClass provisions. Karpenter passes them to the GKE node configuration installable (`gke-node-internal-config`), which applies them at boot.
+
+```yaml
+linuxNodeConfig:
+  sysctls:
+    net.core.somaxconn: "2048"
+    net.ipv4.tcp_rmem: "4096 87380 6291456"
+```
+
+Nodes keep the sysctls of the GKE node pool that Karpenter uses as its bootstrap template, and a parameter set in both takes the GCENodeClass value. With `sysctls` set, nodes fail to launch when the `gke-node-internal-config` installable in the bootstrap template has neither a `NODE_CONFIG_SYSCTL` nor a `MACHINE_TYPE` argument, or has a `NODE_CONFIG_SYSCTL` value that Karpenter can't parse as a JSON object.
+
+The field mirrors the GKE node pool [`linuxNodeConfig.sysctls`](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/node-system-config#sysctl-options) setting. GKE only accepts the parameters and ranges on that list, but Karpenter accepts any parameter name that starts with a lowercase letter and is made of lowercase letters, digits, dots, underscores, and hyphens, and any non-empty value of printable ASCII characters other than commas and equals signs. Karpenter doesn't check that the node kernel supports a parameter or accepts its value.
+
 ## Shielded VM
 
 Shielded VM provides verifiable integrity for your instances, protecting against boot-level and kernel-level malware. GCP organizations that enforce `constraints/compute.requireShieldedVm` require these settings on all instances. Without them, Karpenter-provisioned nodes fail with a `412 conditionNotMet` error.

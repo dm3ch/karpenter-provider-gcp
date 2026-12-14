@@ -713,6 +713,24 @@ spec:
                         when swapConfig is not enabled
                       rule: (has(self.enabled) && self.enabled) || (!has(self.bootDiskProfile)
                         && !has(self.encryptionConfig))
+                  sysctls:
+                    additionalProperties:
+                      description: 'SysctlValue is the value of a node kernel parameter:
+                        printable ASCII without commas or equals signs.'
+                      pattern: ^[\x20-\x2b\x2d-\x3c\x3e-\x7e]+$
+                      type: string
+                    description: |-
+                      Sysctls sets kernel parameters on the node. They replace the values of the
+                      same parameters in the GKE node pool template and keep its other parameters.
+                      Mirrors GKE node pool linux_node_config.sysctls, without GKE's list of
+                      supported parameters.
+                    maxProperties: 64
+                    type: object
+                    x-kubernetes-validations:
+                    - message: sysctl names must start with a lowercase letter and
+                        use only lowercase letters, digits, dots, underscores, or
+                        hyphens
+                      rule: self.all(k, k.matches('^[a-z][a-z0-9_.-]*$'))
                 type: object
               localSsdMode:
                 default: RawBlock

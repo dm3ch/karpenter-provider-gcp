@@ -591,7 +591,19 @@ type LinuxNodeConfig struct {
 	// the kubelet starts. Mirrors GKE node pool linux_node_config.swap_config.
 	// +optional
 	SwapConfig *SwapConfig `json:"swapConfig,omitempty"`
+	// Sysctls sets kernel parameters on the node. They replace the values of the
+	// same parameters in the GKE node pool template and keep its other parameters.
+	// Mirrors GKE node pool linux_node_config.sysctls, without GKE's list of
+	// supported parameters.
+	// +kubebuilder:validation:MaxProperties=64
+	// +kubebuilder:validation:XValidation:message="sysctl names must start with a lowercase letter and use only lowercase letters, digits, dots, underscores, or hyphens",rule="self.all(k, k.matches('^[a-z][a-z0-9_.-]*$'))"
+	// +optional
+	Sysctls map[string]SysctlValue `json:"sysctls,omitempty"`
 }
+
+// SysctlValue is the value of a node kernel parameter: printable ASCII without commas or equals signs.
+// +kubebuilder:validation:Pattern=`^[\x20-\x2b\x2d-\x3c\x3e-\x7e]+$`
+type SysctlValue string
 
 // HugepagesConfig defines the static hugepages that a node allocates at boot.
 // Karpenter does not add the hugepages to the instance type capacity. Use a

@@ -17,6 +17,7 @@ limitations under the License.
 package instance
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"math"
@@ -29,6 +30,7 @@ import (
 	kubeletconfig "k8s.io/kubelet/config/v1beta1"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	"sigs.k8s.io/karpenter/pkg/cloudprovider"
+	"sigs.k8s.io/yaml"
 
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis/v1alpha1"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/metadata"
@@ -186,6 +188,64 @@ func patchMachineSizedInstallableArgs(target *metadata.InstanceMetadata, machine
 	}
 	installables = installableMachineTypeArg.ReplaceAllLiteralString(installables, `"--env=MACHINE_TYPE=`+machineType+`"`)
 	target.SetKubeEnvEntry("RENDERED_INSTALLABLES", installables)
+}
+
+var installableSysctlArg = regexp.MustCompile(`[\[,]"--env=NODE_CONFIG_SYSCTL=(?:[^"\\]|\\.)*"`)
+
+// patchSysctlInstallableArg edits RENDERED_INSTALLABLES as raw text, like patchMachineSizedInstallableArgs.
+func patchSysctlInstallableArg(target *metadata.InstanceMetadata, nodeClass *v1alpha1.GCENodeClass) error {
+	config := nodeClass.Spec.LinuxNodeConfig
+	if config == nil || len(config.Sysctls) == 0 {
+		return nil
+	}
+	installables, _ := target.GetKubeEnvEntry("RENDERED_INSTALLABLES")
+	switch {
+	case installableSysctlArg.MatchString(installables):
+		var decodeErr error
+		installables = installableSysctlArg.ReplaceAllStringFunc(installables, func(arg string) string {
+			inherited, err := decodeSysctlInstallableArg(arg[1:])
+			if err != nil {
+				decodeErr = fmt.Errorf("parsing NODE_CONFIG_SYSCTL: %w", err)
+				return arg
+			}
+			return arg[:1] + encodeSysctlInstallableArg(inherited, config.Sysctls)
+		})
+		if decodeErr != nil {
+			return decodeErr
+		}
+	case installableMachineTypeArg.MatchString(installables):
+		installables = installableMachineTypeArg.ReplaceAllStringFunc(installables, func(arg string) string {
+			return arg + "," + encodeSysctlInstallableArg(nil, config.Sysctls)
+		})
+	default:
+		return fmt.Errorf("sysctls need the NODE_CONFIG_SYSCTL or MACHINE_TYPE argument of the gke-node-internal-config installable in the bootstrap node pool template")
+	}
+	target.SetKubeEnvEntry("RENDERED_INSTALLABLES", installables)
+	return nil
+}
+
+func decodeSysctlInstallableArg(arg string) (map[string]json.RawMessage, error) {
+	var literal, env string
+	var sysctls map[string]json.RawMessage
+	if err := yaml.Unmarshal([]byte("'"+arg+"'"), &literal); err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(literal), &env); err != nil {
+		return nil, err
+	}
+	err := json.Unmarshal([]byte(strings.TrimPrefix(env, "--env=NODE_CONFIG_SYSCTL=")), &sysctls)
+	return sysctls, err
+}
+
+func encodeSysctlInstallableArg(inherited map[string]json.RawMessage, overrides map[string]v1alpha1.SysctlValue) string {
+	sysctls := map[string]json.RawMessage{}
+	maps.Copy(sysctls, inherited)
+	for name, value := range overrides {
+		sysctls[name], _ = json.Marshal(value)
+	}
+	values, _ := json.Marshal(sysctls)
+	arg, _ := json.Marshal("--env=NODE_CONFIG_SYSCTL=" + string(values))
+	return strings.ReplaceAll(string(arg), "'", "''")
 }
 
 // swapKubeEnvEntries are the kube-env entries that the GKE node bootstrap

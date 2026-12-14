@@ -56,7 +56,7 @@ The selected pool supplies credentials, cluster context, inherited kubelet confi
 
 COS uses the selected official image's GKE release. Ubuntu and opaque custom image IDs use an exact API-server version snapshot captured with image resolution. OS/date/image pins remain unchanged; see [Bootstrap release](image-selection.md#bootstrap-release).
 
-The provider retains `RENDERED_INSTALLABLES` and other source runtime policy unchanged under the compatibility assumption that they remain usable during ordinary maintenance-window version skew. The exceptions are two arguments of the `gke-node-internal-config` installable that GKE renders for the machine type of a pool: `MEMORY_RESERVED_MB` is set to the kubelet `kubeReserved.memory` of the node being launched, in MiB, and `MACHINE_TYPE` to its machine type. This is not complete component synchronization. No target-version template pools are created by this fix, and explicit source-pool preference is unchanged.
+The provider retains `RENDERED_INSTALLABLES` and other source runtime policy unchanged under the compatibility assumption that they remain usable during ordinary maintenance-window version skew. The exceptions are two arguments of the `gke-node-internal-config` installable that GKE renders for the machine type of a pool: `MEMORY_RESERVED_MB` is set to the kubelet `kubeReserved.memory` of the node being launched, in MiB, and `MACHINE_TYPE` to its machine type. When GCENodeClass `spec.linuxNodeConfig.sysctls` is set, its parameters are also merged into the `NODE_CONFIG_SYSCTL` argument of that installable. This is not complete component synchronization. No target-version template pools are created by this fix, and explicit source-pool preference is unchanged.
 
 ## Resolving the bootstrap pool's instance template
 
@@ -85,6 +85,7 @@ Karpenter reads kubelet bootstrap metadata from that instance template. Other in
 | Node taints                            | Rebuilt from Karpenter/provider target state                                                                                                                                                     |
 | Image streaming cache size             | Recomputed for each node's machine type when the bootstrap pool uses image streaming, matching what GKE sets for that machine type                                                               |
 | Swap and zswap                         | Boot-disk swap from GCENodeClass `spec.linuxNodeConfig.swapConfig`; swap and zswap settings are never inherited from the bootstrap pool (see [Swap](examples/advanced.md#swap))                  |
+| Kernel parameters (sysctls)            | Bootstrap pool sysctls, with GCENodeClass `spec.linuxNodeConfig.sysctls` replacing any parameter set in both (see [Kernel parameters](examples/advanced.md#kernel-parameters-sysctls))           |
 
 Labels and taints configured on the bootstrap pool (such as `workload=karpenter` or `dedicated=karpenter:NoSchedule`) are intentionally discarded. Karpenter-provisioned nodes receive only labels and taints that Karpenter explicitly controls, plus the GKE bootstrap labels described below.
 

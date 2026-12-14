@@ -603,3 +603,19 @@ func TestGCENodeClassSwapConfigDeepCopyKeepsAutomaticSize(t *testing.T) {
 	require.False(t, copied.BootDiskSwapEncrypted())
 	require.Nil(t, (&GCENodeClass{}).BootDiskSwapConfig())
 }
+
+func TestGCENodeClassCRDSysctls(t *testing.T) {
+	sysctlsSpec := func(sysctls map[string]any) map[string]any {
+		return map[string]any{"linuxNodeConfig": map[string]any{"sysctls": sysctls}}
+	}
+	requireAdmitted(t, sysctlsSpec(map[string]any{"net.ipv4.tcp_rmem": "1", "fs.aio-max-nr": "1"}))
+	for _, name := range []string{"1vm.swappiness", "vm.swappiness,net.core.somaxconn"} {
+		requireRejected(t, sysctlsSpec(map[string]any{name: "1"}), "sysctl names must start with a lowercase letter")
+	}
+
+	value := regexp.MustCompile(specSchema(t).Properties["linuxNodeConfig"].Properties["sysctls"].AdditionalProperties.Schema.Pattern)
+	require.True(t, value.MatchString("4096 87380 6291456"))
+	for _, rejected := range []string{"", "10,1", "10=1", "10\n", "10\x7f"} {
+		require.False(t, value.MatchString(rejected), "%q", rejected)
+	}
+}
