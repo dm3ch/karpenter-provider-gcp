@@ -1,10 +1,14 @@
 name: PR metadata
 
 on:
-  # Metadata only; never check out or execute pull-request code.
-  pull_request_target: # zizmor: ignore[dangerous-triggers]
+  # GitHub blocks pull_request_target on public repositories by default, so use
+  # pull_request. Its fork runs get a read-only token and no secrets; the
+  # scheduled sweep below handles those pull requests instead.
+  pull_request:
     types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
-  issue_comment:
+  # Required for /commands on fork PRs (write token). Metadata only; never check
+  # out or execute pull-request code.
+  issue_comment: # zizmor: ignore[dangerous-triggers]
     types: [created]
   pull_request_review:
     types: [submitted, dismissed]
@@ -12,8 +16,9 @@ on:
     types: [completed]
   status: {}
   schedule:
-    # Actions check suites do not trigger check_suite workflows; retry ready PRs.
-    - cron: '*/15 * * * *'
+    # Sweep fork PRs and retry ready PRs: Actions check suites do not trigger
+    # check_suite workflows. */5 is the shortest interval GitHub runs.
+    - cron: '*/5 * * * *'
   workflow_dispatch: {}
   push:
     branches: [main]
@@ -25,11 +30,13 @@ permissions:
 jobs:
   prow:
     name: Prow commands and labels
-    # These events have no Actions secrets; human comments still handle commands.
+    # Dependabot and fork pull_request/pull_request_review runs have no Actions
+    # secrets and a read-only token; the schedule sweeps them and human comments
+    # still handle commands.
     if: >-
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'status' || github.event.state == 'success') &&
-      (github.event_name != 'pull_request_review' ||
+      (!contains(fromJSON('["pull_request", "pull_request_review"]'), github.event_name) ||
        github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -73,13 +80,16 @@ jobs:
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           prow-commands: /approve /lgtm /hold /kind /area /label /label-sync
-          # Push/manual runs sync labels; schedule retries merges; updates reset LGTM.
-          jobs: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'label-sync' || 'lgtm' }}
+          # Push/manual runs sync labels; schedule sweeps fork PRs and retries merges; updates reset LGTM.
+          jobs: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 'label-sync' || github.event_name == 'schedule' && 'sweep lgtm' || 'lgtm' }}
 
   label:
     name: Size labels
+    # Fork and Dependabot pull_request runs have a read-only token and cannot label.
     if: >-
-      github.event_name == 'pull_request_target' &&
+      github.event_name == 'pull_request' &&
+      github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       contains(fromJSON('["opened", "reopened", "synchronize"]'), github.event.action)
     runs-on: ubuntu-latest
     permissions:
