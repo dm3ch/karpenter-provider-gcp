@@ -90,6 +90,24 @@ var _ = Describe("Z4D local SSD", Label("suite:local-ssd-extended"), func() {
 	}, SpecTimeout(15*time.Minute))
 })
 
+var _ = Describe("Z4M local SSD", Label("suite:local-ssd-extended"), func() {
+	It("uses bundled SSD for a 10000Gi ephemeral-storage request", func(ctx SpecContext) {
+		if os.Getenv("E2E_Z4M_TESTS") != "true" {
+			Skip("set E2E_Z4M_TESTS=true with Z4M quota and a supported GKE cluster")
+		}
+		env.RunProvisioningTest(ctx, environment.TestCase{
+			CapacityType:         karpv1.CapacityTypeOnDemand,
+			Arch:                 karpv1.ArchitectureAmd64,
+			Families:             []string{"z4m"},
+			InstanceTypes:        []string{"z4m-highmem-16"},
+			BootDiskCategory:     "hyperdisk-balanced",
+			LocalSSDMode:         gcpv1alpha1.LocalSSDModeEphemeral,
+			PodEphemeralStorage:  "10000Gi",
+			ExpectedScratchDisks: 1,
+		})
+	}, SpecTimeout(15*time.Minute))
+})
+
 var _ = DescribeTable("Local SSD extended", Label("suite:local-ssd-extended"),
 	func(ctx SpecContext, tc environment.TestCase) {
 		env.RunProvisioningTest(ctx, tc)
