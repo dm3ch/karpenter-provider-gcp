@@ -8,6 +8,16 @@ Please do not report undisclosed vulnerabilities in public issues, pull requests
 
 Include affected versions, impact, and reproduction steps or a minimal proof of concept, with sensitive infrastructure identifiers redacted.
 
+## Response timeframes and coordinated disclosure
+
+We follow coordinated vulnerability disclosure. For each report, maintainers aim to:
+
+- **Acknowledge** it within 3 business days.
+- **Triage** it within 7 days of receipt: confirm whether it is a vulnerability, assess severity and affected versions, and tell the reporter the outcome.
+- **Fix or mitigate** a confirmed vulnerability within 90 days of receipt, and publish a fixed release with a GitHub Security Advisory.
+
+Public disclosure happens after a fix is available, or at the end of the 90-day window if we agree no fix is possible, unless the reporter and maintainers agree on a different date. Reports of actively exploited vulnerabilities are handled as fast as possible. If we cannot meet a timeframe, we tell the reporter why and agree on a new date.
+
 ## Response ownership and handling
 
 The [maintainers](MAINTAINERS.md) collectively serve as the security response team under [governance](GOVERNANCE.md). Maintainers must designate willing responders and verify their access to private GitHub reports and the fallback mailbox, along with their notification settings. A listing in `OWNERS` or `MAINTAINERS.md` does not itself grant access or ensure notifications. Confirm a private escalation route if the reporting channels are unavailable or a responder is implicated.
