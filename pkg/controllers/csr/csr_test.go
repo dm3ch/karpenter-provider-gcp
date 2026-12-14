@@ -365,6 +365,17 @@ func TestAuthorizeKubeletClientCSR(t *testing.T) {
 				return []karpv1.NodeClaim{claimForFixture(t, "pending")}
 			},
 		},
+		{
+			name: "usages without client auth",
+			csr: func(t *testing.T, fixture *attestationFixture) *certv1.CertificateSigningRequest {
+				csr := bootstrapCSR(nodeRequest(t, attestationVM.Name))
+				csr.Spec.Usages = []certv1.KeyUsage{certv1.UsageDigitalSignature, certv1.UsageKeyEncipherment}
+				return csr
+			},
+			claims: func(t *testing.T, fixture *attestationFixture) []karpv1.NodeClaim {
+				return []karpv1.NodeClaim{claimForFixture(t, "pending")}
+			},
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fixture := newAttestationFixture(t)
@@ -406,6 +417,12 @@ func TestValidateRenewal(t *testing.T) {
 	require.Error(t, validateRenewal(subject, sets.New[string]("system:nodes"), []karpv1.NodeClaim{claim}))
 	// The claim must be registered, not merely launched.
 	require.Error(t, validateRenewal(subject, groups, []karpv1.NodeClaim{claimForFixture(t, "pending")}))
+	// The requester must be in the authenticated system:nodes group.
+	require.Error(t, validateRenewal(subject, sets.New[string](nodePoolOrg, instanceOrg), []karpv1.NodeClaim{claim}))
+	// The claim's VM must have the requested node name.
+	renamed := registeredNodeClaim("target", attestationVM.Name, attestationVM.ID)
+	renamed.Status.ProviderID = "gce://my-project/us-central1-a/another-vm"
+	require.Error(t, validateRenewal(subject, groups, []karpv1.NodeClaim{renamed}))
 }
 
 func TestParseKubeletClientSubjectRejectsDuplicateOrganizations(t *testing.T) {

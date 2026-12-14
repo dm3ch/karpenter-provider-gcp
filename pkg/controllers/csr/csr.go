@@ -150,6 +150,8 @@ func NewController(kubeClient kubernetes.Interface, identityProvider IdentityPro
 // own attempt deadline and its own retry backoff, so a request whose lookups keep
 // failing neither delays nor reschedules the others.
 func (c *Controller) Reconcile(ctx context.Context, csr *certv1.CertificateSigningRequest) (reconcile.Result, error) {
+	ctx, cancel := context.WithTimeout(ctx, csrRequestTimeout)
+	defer cancel()
 	switch {
 	case csr.Spec.SignerName != certv1.KubeAPIServerClientKubeletSignerName:
 		return reconcile.Result{}, nil
@@ -170,14 +172,11 @@ func isBootstrapRequester(username string) bool {
 	return username == nodePoolBootstrapUsername || username == tpmBootstrapUsername || username == legacyBootstrapUsername
 }
 
-// reconcileCSR bounds one attempt, including its approval write. A temporary
+// reconcileCSR runs one attempt, including its approval write. A temporary
 // failure is returned so the request retries with its own backoff; a request that
 // is not eligible yet is looked at again after csrRecheckInterval, unless its own
 // content rules it out.
 func (c *Controller) reconcileCSR(ctx context.Context, csr *certv1.CertificateSigningRequest) (reconcile.Result, error) {
-	ctx, cancel := context.WithTimeout(ctx, csrRequestTimeout)
-	defer cancel()
-
 	log.FromContext(ctx).Info("reconciling CSR", "name", csr.Name)
 	subresource, enrolled, err := c.authorizeKubeletClientCSR(ctx, csr)
 	if err != nil {
@@ -351,7 +350,7 @@ func (c *Controller) authorizeBootstrap(ctx context.Context, csr *certv1.Certifi
 	}
 
 	if csr.Spec.Username != nodePoolBootstrapUsername && csr.Spec.Username != tpmBootstrapUsername {
-		return "", nil, fmt.Errorf("requester %q cannot request a certificate for node %q", csr.Spec.Username, subject.nodeName)
+		return "", nil, &invalidRequestError{fmt.Errorf("requester %q cannot request a certificate for node %q", csr.Spec.Username, subject.nodeName)}
 	}
 	nodeClaim, err := validateBootstrap(subject, nodeClaims)
 	if err != nil {
@@ -392,7 +391,7 @@ func validateKubeletClientRequest(csr *certv1.CertificateSigningRequest) (kubele
 // proof where Shielded Nodes is enabled, is never approved here.
 func (c *Controller) authorizeLegacyBootstrap(ctx context.Context, csr *certv1.CertificateSigningRequest, request *x509.CertificateRequest, subject kubeletClientSubject, nodeClaims []karpv1.NodeClaim) (*karpv1.NodeClaim, error) {
 	if err := validateLegacyRequest(csr, request); err != nil {
-		return nil, err
+		return nil, &invalidRequestError{err}
 	}
 	nodeClaim := findBootstrapNodeClaim(subject, nodeClaims)
 	if nodeClaim == nil {
