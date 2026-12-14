@@ -707,6 +707,78 @@ func TestBuildInstance_KeepsDisabledInstallableMemoryReservation(t *testing.T) {
 	require.Contains(t, kubeEnvFrom(t, instance), `"--env=MACHINE_TYPE=n2-highcpu-2","--env=MEMORY_RESERVED_MB=0"`)
 }
 
+func sysctlNodeClass(sysctls map[string]v1alpha1.SysctlValue) *v1alpha1.GCENodeClass {
+	return &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{LinuxNodeConfig: &v1alpha1.LinuxNodeConfig{Sysctls: sysctls}}}
+}
+
+func TestBuildInstance_SetsInstallableSysctls(t *testing.T) {
+	inheritedArg := `"--env=NODE_CONFIG_SYSCTL={\"net.ipv4.tcp_rmem\":\"4096
+  87380 6291456\",\"vm.max_map_count\":262144,\"vm.swappiness\":\"10\"}",`
+	lookalike := `"--env=NESTED={\"args\":[\"--env=NODE_CONFIG_SYSCTL={}\"]}",`
+	sysctls := map[string]v1alpha1.SysctlValue{"net.core.somaxconn": "2048", "kernel.core_pattern": "|/bin/it's", "vm.swappiness": "1"}
+	for name, tc := range map[string]struct {
+		installables string
+		wantSysctls  map[string]any
+	}{
+		"source pool renders no NODE_CONFIG_SYSCTL": {
+			installables: sourcePoolInstallables,
+			wantSysctls:  map[string]any{"net.core.somaxconn": "2048", "kernel.core_pattern": "|/bin/it's", "vm.swappiness": "1"},
+		},
+		"source pool renders NODE_CONFIG_SYSCTL": {
+			installables: strings.Replace(sourcePoolInstallables, `"--privileged",`, lookalike+inheritedArg+`"--privileged",`, 1),
+			wantSysctls:  map[string]any{"net.core.somaxconn": "2048", "kernel.core_pattern": "|/bin/it's", "vm.swappiness": "1", "net.ipv4.tcp_rmem": "4096 87380 6291456", "vm.max_map_count": float64(262144)},
+		},
+		"source pool renders NODE_CONFIG_SYSCTL as the first argument": {
+			installables: strings.Replace(sourcePoolInstallables, `"ctrArgs":["--mount`, `"ctrArgs":["--env=NODE_CONFIG_SYSCTL={}","--mount`, 1),
+			wantSysctls:  map[string]any{"net.core.somaxconn": "2048", "kernel.core_pattern": "|/bin/it's", "vm.swappiness": "1"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			instance := buildInstallablesInstance(t, tc.installables, sysctlNodeClass(sysctls), "n2-highcpu-2", "512Mi")
+
+			args := nodeInternalConfigArgs(t, instance)
+			require.Contains(t, args, "--env=MACHINE_TYPE=n2-highcpu-2")
+			require.Contains(t, args, "--env=MEMORY_RESERVED_MB=512")
+			var sysctlArgs []string
+			for _, arg := range args {
+				if value, ok := strings.CutPrefix(arg, "--env=NODE_CONFIG_SYSCTL="); ok {
+					sysctlArgs = append(sysctlArgs, value)
+				}
+			}
+			require.Len(t, sysctlArgs, 1)
+			var got map[string]any
+			require.NoError(t, json.Unmarshal([]byte(sysctlArgs[0]), &got))
+			require.Equal(t, tc.wantSysctls, got)
+		})
+	}
+}
+
+func TestPatchSysctlInstallableArgRejectsUnusableInstallables(t *testing.T) {
+	installables := strings.TrimPrefix(strings.TrimSuffix(sourcePoolInstallables, "\n"), "RENDERED_INSTALLABLES: ")
+	for name, tc := range map[string]struct {
+		installables string
+		wantErr      string
+	}{
+		"no NODE_CONFIG_SYSCTL or MACHINE_TYPE": {
+			installables: strings.Replace(installables, `"--env=MACHINE_TYPE=n2-standard-2",`, "", 1),
+			wantErr:      "sysctls need the NODE_CONFIG_SYSCTL or MACHINE_TYPE argument",
+		},
+		"NODE_CONFIG_SYSCTL that is not a JSON object": {
+			installables: strings.Replace(installables, `"--privileged",`, `"--env=NODE_CONFIG_SYSCTL=[]","--privileged",`, 1),
+			wantErr:      "parsing NODE_CONFIG_SYSCTL",
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := metadata.NewInstanceMetadata()
+			target.SetKubeEnvEntry("RENDERED_INSTALLABLES", tc.installables)
+
+			err := patchSysctlInstallableArg(target, sysctlNodeClass(map[string]v1alpha1.SysctlValue{"vm.swappiness": "10"}))
+
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
 // gkeShutdownKubeletConfig is the kubelet-config shutdown section GKE writes
 // on node pools that enable graceful node shutdown.
 const gkeShutdownKubeletConfig = "nodeStatusUpdateFrequency: 10s\nfeatureGates:\n  GracefulNodeShutdown: true\nshutdownGracePeriod: 30s\nshutdownGracePeriodCriticalPods: 15s\n"

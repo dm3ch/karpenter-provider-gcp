@@ -598,6 +598,39 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+func TestInventoryDoesNotRecordLaunchIncarnation(t *testing.T) {
+	t.Parallel()
+	provider := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/projects/test-project/regions/us-central1":
+			writeJSON(w, &compute.Region{Zones: []string{"zones/us-central1-a"}})
+		case "/projects/test-project/zones/us-central1-a/instances":
+			writeJSON(w, &compute.InstanceList{Items: []*compute.Instance{{
+				Name: "legacy-node", Id: 987654321, MachineType: "machineTypes/e2-standard-2", Status: "RUNNING",
+				Labels: map[string]string{
+					utils.SanitizeGCELabelValue(utils.LabelNodePoolKey):     "test-pool",
+					utils.SanitizeGCELabelValue(utils.LabelGCENodeClassKey): "test-class",
+					utils.SanitizeGCELabelValue(utils.LabelClusterNameKey):  "test-cluster",
+				},
+			}}})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	provider.clusterName = "test-cluster"
+
+	instances, err := provider.List(context.Background())
+	require.NoError(t, err)
+	require.Len(t, instances, 1, "legacy VMs must remain visible for cleanup")
+	require.Equal(t, "legacy-node", instances[0].Name)
+	require.Zero(t, instances[0].NumericID, "inventory cannot establish NodeClaim ownership")
+	provider.instanceCache.Flush()
+	found, err := provider.Get(context.Background(), "gce://test-project/us-central1-a/legacy-node")
+	require.NoError(t, err)
+	require.Equal(t, "legacy-node", found.Name)
+	require.Zero(t, found.NumericID, "Get must not turn an inventory ID into a trusted launch record")
+}
+
 func metadataValue(meta *compute.Metadata, key string) string {
 	for _, item := range meta.Items {
 		if item.Key == key {
@@ -611,10 +644,11 @@ const gpuTaintValue = "nvidia.com/gpu=present:NoSchedule"
 
 func TestSetupInstanceMetadata_RebuildsLabelsAndTaintsFromTarget(t *testing.T) {
 	p := &DefaultProvider{}
-	// Source template with bootstrap pool labels (dropped) and readiness gates (inherited).
+	// Source template with bootstrap pool labels (dropped) and GKE bootstrap labels (inherited).
 	const srcLabels = "cloud.google.com/gke-nodepool=bootstrap,workload=karpenter,max-pods-per-node=110," +
 		"node.kubernetes.io/masq-agent-ds-ready=true,cloud.google.com/gke-netd-ready=true," +
-		"addon.gke.io/node-local-dns-ds-ready=true,iam.gke.io/gke-metadata-server-enabled=true"
+		"addon.gke.io/node-local-dns-ds-ready=true,iam.gke.io/gke-metadata-server-enabled=true," +
+		"cloud.google.com/gke-gcfs=true,cloud.google.com/gke-image-streaming=true"
 	meta := &compute.Metadata{Items: []*compute.MetadataItems{
 		{Key: "kube-labels", Value: ptr.To(srcLabels)},
 		{Key: "kube-env", Value: ptr.To(requiredSourceKubeEnv + "KUBELET_ARGS: --v=2 --max-pods=110 --node-labels=" + srcLabels + " --register-with-taints=dedicated=karpenter:NoSchedule\n")},
@@ -658,10 +692,14 @@ func TestSetupInstanceMetadata_RebuildsLabelsAndTaintsFromTarget(t *testing.T) {
 	require.Contains(t, kubeLabels, v1alpha1.LabelGKEReadinessNetdReady+"=true")
 	require.Contains(t, kubeLabels, v1alpha1.LabelGKEReadinessNodeLocalDNSReady+"=true")
 	require.Contains(t, kubeLabels, v1alpha1.LabelGKEReadinessMetadataServerEnabled+"=true")
+	require.Contains(t, kubeLabels, v1alpha1.LabelGKEGCFS+"=true")
+	require.Contains(t, kubeLabels, v1alpha1.LabelGKEImageStreaming+"=true")
 	require.Contains(t, kubeEnv, v1alpha1.LabelGKEReadinessMasqAgentReady+"=true")
 	require.Contains(t, kubeEnv, v1alpha1.LabelGKEReadinessNetdReady+"=true")
 	require.Contains(t, kubeEnv, v1alpha1.LabelGKEReadinessNodeLocalDNSReady+"=true")
 	require.Contains(t, kubeEnv, v1alpha1.LabelGKEReadinessMetadataServerEnabled+"=true")
+	require.Contains(t, kubeEnv, v1alpha1.LabelGKEGCFS+"=true")
+	require.Contains(t, kubeEnv, v1alpha1.LabelGKEImageStreaming+"=true")
 	require.NotContains(t, kubeLabels, v1alpha1.LabelGKEReadinessKubeProxyReady)
 	require.NotContains(t, kubeEnv, v1alpha1.LabelGKEReadinessKubeProxyReady)
 	require.Contains(t, kubeLabels, karpv1.NodeRegisteredLabelKey+"=true")
@@ -728,7 +766,7 @@ func TestDelete_IssuesDeleteWhenInstanceIsRunning(t *testing.T) {
 	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodDelete {
 			deleteCalled = true
-			writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE"})
+			writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE", TargetId: 1001})
 			return
 		}
 		writeJSON(w, &compute.Instance{Name: "karpenter-node1", Status: InstanceStatusRunning})
@@ -847,9 +885,20 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	p := &DefaultProvider{projectID: "my-project"}
+	const bootImage = "https://www.googleapis.com/compute/v1/projects/gke-node-images/global/images/gke-cos"
+	var diskPaths []string
+	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		diskPaths = append(diskPaths, r.URL.Path)
+		if r.Method != http.MethodGet || r.URL.Path != "/projects/my-project/zones/us-west4-a/disks/karpenter-test-node" {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, &compute.Disk{Name: "karpenter-test-node", SourceImage: bootImage})
+	}))
+	p.projectID = "my-project"
 
 	gceInstance := &compute.Instance{
+		Id:                4567,
 		Name:              "karpenter-test-node",
 		Zone:              "https://www.googleapis.com/compute/v1/projects/my-project/zones/us-west4-a",
 		MachineType:       "https://www.googleapis.com/compute/v1/projects/my-project/zones/us-west4-a/machineTypes/n2-standard-8",
@@ -861,22 +910,27 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 		},
 		Disks: []*compute.AttachedDisk{
 			{
-				Boot: true,
-				InitializeParams: &compute.AttachedDiskInitializeParams{
-					SourceImage: "projects/gke-node-images/global/images/gke-cos",
-				},
+				Boot:   true,
+				Source: "https://www.googleapis.com/compute/v1/projects/my-project/zones/us-west4-a/disks/karpenter-test-node",
 			},
 		},
 	}
 
-	result := p.adoptExistingInstance(ctx, gceInstance, karpv1.CapacityTypeSpot)
+	nodeClaim := &karpv1.NodeClaim{ObjectMeta: metav1.ObjectMeta{Name: "test-node", UID: "claim-uid"}}
+	gceInstance.Labels[utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey)] = string(nodeClaim.UID)
+
+	numericID, err := ownedNumericID(gceInstance, nodeClaim)
+	require.NoError(t, err)
+	result := p.adoptExistingInstance(ctx, gceInstance, numericID, karpv1.CapacityTypeSpot)
 
 	require.Equal(t, "karpenter-test-node", result.InstanceID)
+	require.Equal(t, uint64(4567), result.NumericID, "the adopted VM incarnation must be recorded")
 	require.Equal(t, "karpenter-test-node", result.Name)
 	require.Equal(t, "us-west4-a", result.Location, "zone URL should be trimmed to zone name")
 	require.Equal(t, "n2-standard-8", result.Type, "machineType URL should be trimmed to type name")
 	require.Equal(t, "my-project", result.ProjectID)
-	require.Equal(t, "projects/gke-node-images/global/images/gke-cos", result.ImageID)
+	require.Equal(t, bootImage, result.ImageID, "instances.get omits initializeParams, so the image must come from the boot disk")
+	require.Equal(t, []string{"/projects/my-project/zones/us-west4-a/disks/karpenter-test-node"}, diskPaths)
 	require.Equal(t, karpv1.CapacityTypeSpot, result.CapacityType)
 	require.Equal(t, "RUNNING", result.Status, "status must reflect the actual instance state, not hardcoded PROVISIONING")
 	require.Equal(t, gceInstance.Labels, result.Labels)
@@ -887,6 +941,61 @@ func TestAdoptExistingInstance_PopulatesFieldsFromGCEInstance(t *testing.T) {
 	expectedTime, err := time.Parse(time.RFC3339, "2025-10-31T11:09:17.350-07:00")
 	require.NoError(t, err)
 	require.Equal(t, expectedTime, result.CreationTime)
+}
+
+func TestResolveInstanceImage(t *testing.T) {
+	t.Parallel()
+
+	const launchedImage = "projects/gke-node-images/global/images/gke-cos"
+	bootDisk := &compute.AttachedDisk{Boot: true, Source: "projects/test-project/zones/us-central1-a/disks/karpenter-node"}
+	readBack := &compute.Instance{
+		Name:  "karpenter-node",
+		Zone:  "https://www.googleapis.com/compute/v1/projects/test-project/zones/us-central1-a",
+		Disks: []*compute.AttachedDisk{{Source: "projects/test-project/zones/us-central1-a/disks/data"}, bootDisk},
+	}
+
+	t.Run("a launch request keeps the image it was built with", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		launched := &compute.Instance{Disks: []*compute.AttachedDisk{{
+			Boot:             true,
+			InitializeParams: &compute.AttachedDiskInitializeParams{SourceImage: launchedImage},
+		}}}
+		require.Equal(t, launchedImage, p.resolveInstanceImage(context.Background(), launched))
+	})
+
+	t.Run("a VM read back takes the image of its boot disk", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path != "/projects/test-project/zones/us-central1-a/disks/karpenter-node" {
+				http.NotFound(w, r)
+				return
+			}
+			writeJSON(w, &compute.Disk{SourceImage: "https://www.googleapis.com/compute/v1/" + launchedImage})
+		}))
+		require.Equal(t, "https://www.googleapis.com/compute/v1/"+launchedImage, p.resolveInstanceImage(context.Background(), readBack))
+	})
+
+	t.Run("an unreadable boot disk leaves the image unknown", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusForbidden)
+			writeJSON(w, map[string]any{"error": map[string]any{"code": http.StatusForbidden, "message": "Required 'compute.disks.get' permission"}})
+		}))
+		require.Empty(t, p.resolveInstanceImage(context.Background(), readBack))
+	})
+
+	t.Run("a VM without a boot disk has no image", func(t *testing.T) {
+		t.Parallel()
+		p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		require.Empty(t, p.resolveInstanceImage(context.Background(), &compute.Instance{}))
+	})
 }
 
 func TestAdoptExistingInstance_UsesActualStatusNotProvisioning(t *testing.T) {
@@ -905,7 +1014,7 @@ func TestAdoptExistingInstance_UsesActualStatusNotProvisioning(t *testing.T) {
 				Status:            status,
 				CreationTimestamp: "2025-10-31T11:09:17Z",
 			}
-			result := p.adoptExistingInstance(ctx, gceInstance, karpv1.CapacityTypeOnDemand)
+			result := p.adoptExistingInstance(ctx, gceInstance, 0, karpv1.CapacityTypeOnDemand)
 			require.Equal(t, status, result.Status)
 		})
 	}
@@ -2042,9 +2151,9 @@ func newFakeCreateProvider(t *testing.T, insertError func(instanceType, capacity
 				writeJSON(w, map[string]any{"error": map[string]any{"errors": []map[string]string{{"reason": reason}}}})
 				return
 			}
-			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE"})
+			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE", "targetId": "1001"})
 		case strings.Contains(r.URL.Path, "/operations/"):
-			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE"})
+			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE", "targetId": "1001"})
 		case strings.HasSuffix(r.URL.Path, "/aggregated/instances"):
 			writeJSON(w, map[string]any{})
 		default:
@@ -2996,11 +3105,12 @@ func TestWaitOperationDone_RetriesOnTransient503(t *testing.T) {
 			writeJSON(w, &googleapi.Error{Code: http.StatusServiceUnavailable, Message: "Visibility check was unavailable"})
 			return
 		}
-		writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE"})
+		writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE", TargetId: 1001})
 	}))
 
-	err := p.waitOperationDone(context.Background(), "us-central1-a", "op-123")
+	op, err := p.waitOperationDone(context.Background(), "us-central1-a", "op-123")
 	require.NoError(t, err)
+	require.Equal(t, uint64(1001), op.TargetId, "the terminal operation carries the created resource's ID")
 
 	require.Equal(t, int32(3), callCount.Load())
 }
@@ -3016,7 +3126,7 @@ func TestWaitOperationDone_FailsOnPersistent503(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	err := p.waitOperationDone(ctx, "us-central1-a", "op-123")
+	_, err := p.waitOperationDone(ctx, "us-central1-a", "op-123")
 
 	require.Error(t, err)
 }
@@ -3720,7 +3830,7 @@ func TestGetOrCreateInstance_AdoptsInstanceFromEarlierAttemptZone(t *testing.T) 
 	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			insertCalled = true
-			writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE"})
+			writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE", TargetId: 1001})
 			return
 		}
 		if strings.Contains(r.URL.Path, "/zones/us-central1-f/instances/") {
@@ -3757,7 +3867,7 @@ func TestGetOrCreateInstance_AdoptsInstanceInSelectedZone(t *testing.T) {
 	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			insertCalled = true
-			writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE"})
+			writeJSON(w, &compute.Operation{Name: "op-123", Status: "DONE", TargetId: 1001})
 			return
 		}
 		writeJSON(w, &compute.Instance{
@@ -3882,6 +3992,10 @@ func TestPatchLocalSSDMetadata(t *testing.T) {
 }
 
 func (*fakeGKEProvider) InvalidateClusterConfig() {}
+
+func (*fakeGKEProvider) ShieldedNodesEnabled(context.Context) (bool, error) {
+	return false, errors.New("cluster shielded nodes policy is not faked")
+}
 
 func TestInsufficientCapacityBackoffTTLUsesOptions(t *testing.T) {
 	t.Parallel()

@@ -47,18 +47,20 @@ All specs must pass before merging. Once green, get the PR reviewed and merged i
 
 ### 3. Create release branch and tag
 
-After the release PR is merged, fetch latest `main` and create the branch and tag:
+After the release PR is merged, fetch latest `main` and create the branch and tag. Take the commit from the merged release PR (`<N>`), because `main` can move past it if other PRs merge:
 
 ```bash
-git fetch origin && git checkout main && git reset --hard origin/main
-
-# Create and push the release branch (pattern: release-X.Y, never release-X.Y.Z)
-git checkout -b release-X.Y
-git push https://github.com/karpenter-gcp/karpenter-provider-gcp.git release-X.Y
+git fetch origin
 
 # Capture the exact commit SHA — never rely on HEAD when tagging
-COMMIT=$(git rev-parse origin/release-X.Y)
+COMMIT=$(gh pr view <N> --repo karpenter-gcp/karpenter-provider-gcp --json mergeCommit --jq .mergeCommit.oid)
 echo "Tagging commit: $COMMIT"
+
+# Fails if COMMIT is not on main
+git merge-base --is-ancestor "$COMMIT" origin/main
+
+# Create and push the release branch (pattern: release-X.Y, never release-X.Y.Z)
+git push origin "$COMMIT:refs/heads/release-X.Y"
 
 # Create a signed tag on the explicit SHA
 git tag -s vX.Y.0 "$COMMIT" -m "Release vX.Y.0"
@@ -66,7 +68,7 @@ git tag -s vX.Y.0 "$COMMIT" -m "Release vX.Y.0"
 # Verify the tag object points to the right commit before pushing
 git cat-file -p vX.Y.0 | head -3
 
-git push https://github.com/karpenter-gcp/karpenter-provider-gcp.git vX.Y.0
+git push origin vX.Y.0
 ```
 
 ### 4. Wait for builds and verify published artefacts
@@ -75,6 +77,14 @@ The tag push starts the [release workflow](.github/workflows/release.yaml), whic
 
 - Confirm the workflow run is for the exact signed tag and release commit.
 - Wait for both `image-publish` and `package-chart` to complete successfully. Stop on failure; do not overwrite the tag or automatically rerun publication.
+- The image job pushes `vX.Y.0` to GHCR before it signs and attests the image, so a failure in a later step leaves an unsigned tag. If `Publish image` fails after the push because of a transient Sigstore error (for example, a Rekor `createLogEntryConflict` 409 whose existing entry is the same run's own signature), a maintainer may rerun only the `Publish image` job once. Chart recovery stays the separate path in the next bullet.
+
+  ```bash
+  JOB_ID=$(gh run view <run-id> --json jobs --jq '.jobs[] | select(.name == "Publish image") | .databaseId')
+  gh run rerun <run-id> --job "$JOB_ID"
+  ```
+
+  Then confirm that `vX.Y.0` still resolves to the same digest and verify the signature and build provenance below. Stop if the rerun fails.
 - The chart job stops if either chart version is already published or either package cannot be listed. After partial publication, recover only the missing chart from the original attempt's retained `release-charts` artifact for the exact tag and commit. Verify the original archive/provenance and byte-for-byte agreement of its counterpart with the already-published chart before recovery. If that artifact has expired or is unavailable, stop rather than rebuild, re-sign or overwrite a published version.
 - Verify that the published image and both charts are available, then verify their signatures and build provenance using the commands below. Workflow success alone is not sufficient evidence of artifact availability or successful client-side verification.
 
@@ -99,7 +109,7 @@ VERIFY_DIR=$(mktemp -d)
 rm -rf "$VERIFY_DIR"
 ```
 
-Also confirm the new version appears on Artifact Hub for both the [controller](https://artifacthub.io/packages/helm/karpenter-provider-gcp/karpenter) and [CRDs](https://artifacthub.io/packages/helm/karpenter-provider-gcp-crd/karpenter-crd), under the [karpenter-gcp organization](https://artifacthub.io/packages/search?org=karpenter-gcp). Check that the CRD package page lists the CRDs shipped in the release, each with its kind and version.
+Also confirm the new version appears on Artifact Hub for both the [controller](https://artifacthub.io/packages/helm/karpenter-provider-gcp/karpenter) and [CRDs](https://artifacthub.io/packages/helm/karpenter-provider-gcp-crd/karpenter-crd), under the [karpenter-gcp organization](https://artifacthub.io/packages/search?org=karpenter-gcp). Check that the CRD package page lists the CRDs shipped in the release, each with its kind and version. Artifact Hub can take about an hour after publication to index a new version. This does not block creating the draft in step 5.
 
 > **Check signatures:** Run the commands in [Verify release artifacts](docs/getting-started/installation.md#verify-release-artifacts-optional) with `VERSION=vX.Y.0` (note the leading `v`). This confirms that users can verify the published image signature, chart signatures, and build provenance. Fix any availability, signature, or provenance failure before proceeding to the GitHub release draft or publication. Confirm both the `karpenter` and `karpenter-crd` OCI charts, including anonymous access with supported Helm 3/4 clients.
 
@@ -123,6 +133,8 @@ $(gh api repos/karpenter-gcp/karpenter-provider-gcp/releases/generate-notes \
   --draft
 ```
 
+Set `previous_tag_name` to the latest published release tag. This is often a patch tag on the previous release branch, for example `v0.8.3` for `v0.9.0`.
+
 > `.github/release.yml` controls changelog categories and excludes `release-prep`-labelled PRs automatically.
 
 Review the draft at `https://github.com/karpenter-gcp/karpenter-provider-gcp/releases`, then publish:
@@ -136,7 +148,7 @@ gh release edit vX.Y.0 --repo karpenter-gcp/karpenter-provider-gcp --draft=false
 Install the published chart and run e2e from the release branch (tests must match the released code):
 
 ```bash
-git checkout release-X.Y
+git checkout --detach vX.Y.0
 
 make e2e-deploy \
   RELEASE_VERSION=X.Y.0 \
@@ -145,13 +157,14 @@ make e2e-deploy \
   E2E_LOCATION=<ZONE>
 
 make e2e-tests \
+  RELEASE_VERSION=X.Y.0 \
   E2E_PROJECT_ID=<PROJECT_ID> \
   E2E_SA_PATH=<SA_KEY> \
   E2E_LOCATION=<ZONE> \
   E2E_REGION=<REGION>
 ```
 
-`RELEASE_VERSION` switches `make e2e-deploy` into published-chart mode — it installs the selected version from GHCR OCI and selects the GHCR controller image repository, with no local image build. The same source is used for all release versions. All specs must pass before announcing.
+`RELEASE_VERSION` switches `make e2e-deploy` into published-chart mode — it installs the selected version from GHCR OCI and selects the GHCR controller image repository, with no local image build. `make e2e-tests` needs the same `RELEASE_VERSION`; without it, the runner expects an `e2e-<commit>` controller image and fails. The same source is used for all release versions. All specs must pass before announcing.
 
 ### 7. Announce
 
@@ -214,7 +227,7 @@ Post a release announcement to **#karpenter-gcp** on [Kubernetes Slack](https://
 5. Follow steps 5–7 of the minor release process above, substituting `X.Y.Z` for the patch version. For step 5, review and publish the draft created above rather than creating another release. Then validate the published release with:
 
    ```bash
-   git checkout release-X.Y
+   git checkout --detach vX.Y.Z
 
    make e2e-deploy \
      RELEASE_VERSION=X.Y.Z \
@@ -223,6 +236,7 @@ Post a release announcement to **#karpenter-gcp** on [Kubernetes Slack](https://
      E2E_LOCATION=<ZONE>
 
    make e2e-tests \
+     RELEASE_VERSION=X.Y.Z \
      E2E_PROJECT_ID=<PROJECT_ID> \
      E2E_SA_PATH=<SA_KEY> \
      E2E_LOCATION=<ZONE> \

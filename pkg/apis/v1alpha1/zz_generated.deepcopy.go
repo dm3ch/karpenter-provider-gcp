@@ -656,6 +656,13 @@ func (in *LinuxNodeConfig) DeepCopyInto(out *LinuxNodeConfig) {
 		*out = new(SwapConfig)
 		(*in).DeepCopyInto(*out)
 	}
+	if in.Sysctls != nil {
+		in, out := &in.Sysctls, &out.Sysctls
+		*out = make(map[string]SysctlValue, len(*in))
+		for key, val := range *in {
+			(*out)[key] = val
+		}
+	}
 	return
 }
 

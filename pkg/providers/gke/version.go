@@ -17,11 +17,14 @@ limitations under the License.
 package gke
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
+	"github.com/samber/lo"
 	containerv1 "google.golang.org/api/container/v1"
 	k8sversion "k8s.io/apimachinery/pkg/util/version"
 )
@@ -44,13 +47,15 @@ func (e *noVersionForClusterMinorError) Is(target error) bool {
 }
 
 // ResolveVersionForChannel returns the GKE version string for channelName that matches
-// the minor version of clusterVersion. channelName is normalised to uppercase.
+// the minor version of clusterVersion and is not newer than clusterVersion, since GKE
+// never runs nodes ahead of the control plane. channelName is normalised to uppercase.
 //
-// Algorithm (proposal/0002 §Version Resolution Algorithm):
+// Algorithm (proposal/0002 §Version Resolution Algorithm, capped at the control plane):
 //
-//	Step 1: if defaultVersion minor == clusterVersion minor → return defaultVersion.
-//	Step 2: filter validVersions by minor using semver; return the highest.
-//	Step 3: no match → return an error (no silent fallback).
+//	Step 1: if defaultVersion minor == clusterVersion minor and defaultVersion <= clusterVersion → return defaultVersion.
+//	Step 2: filter validVersions by minor and <= clusterVersion; return the highest.
+//	Step 3: if clusterVersion is a GKE version string → return clusterVersion.
+//	Step 4: no match → return an error (no silent fallback).
 func ResolveVersionForChannel(sc *containerv1.ServerConfig, channelName, clusterVersion string) (string, error) {
 	channelName = strings.ToUpper(channelName)
 
@@ -66,14 +71,20 @@ func ResolveVersionForChannel(sc *containerv1.ServerConfig, channelName, cluster
 
 	// Step 1: defaultVersion minor matches.
 	if ch.DefaultVersion != "" {
-		if m, err := extractMinorVersion(ch.DefaultVersion); err == nil && m == clusterMinor {
+		if m, err := extractMinorVersion(ch.DefaultVersion); err == nil && m == clusterMinor && notNewerThan(ch.DefaultVersion, clusterVersion) {
 			return ch.DefaultVersion, nil
 		}
 	}
 
-	// Step 2: highest validVersion matching clusterMinor.
-	if v := highestVersionForMinor(ch.ValidVersions, clusterMinor); v != "" {
+	// Step 2: highest validVersion matching clusterMinor, capped at the control plane.
+	capped := lo.Filter(ch.ValidVersions, func(v string, _ int) bool { return notNewerThan(v, clusterVersion) })
+	if v := highestVersionForMinor(capped, clusterMinor); v != "" {
 		return v, nil
+	}
+
+	// Step 3: GKE publishes node images for every control-plane version.
+	if _, ok := gkeBuild(clusterVersion); ok {
+		return strings.TrimPrefix(clusterVersion, "v"), nil
 	}
 
 	return "", &noVersionForClusterMinorError{channel: channelName, minor: clusterMinor}
@@ -101,17 +112,47 @@ func highestVersionForMinor(versions []string, minor string) string {
 		return ""
 	}
 	sort.Slice(candidates, func(i, j int) bool {
-		vi, erri := k8sversion.ParseGeneric(candidates[i])
-		if erri != nil {
-			return candidates[i] > candidates[j]
-		}
-		cmp, err := vi.Compare(candidates[j])
+		order, err := compareGKEVersions(candidates[i], candidates[j])
 		if err != nil {
 			return candidates[i] > candidates[j]
 		}
-		return cmp > 0
+		return order > 0
 	})
 	return candidates[0]
+}
+
+// notNewerThan reports whether version is at or below ceiling. Unparseable versions are not capped.
+func notNewerThan(version, ceiling string) bool {
+	order, err := compareGKEVersions(version, ceiling)
+	return err != nil || order <= 0
+}
+
+// compareGKEVersions orders versions by Kubernetes semver, then by GKE build number when both carry one.
+func compareGKEVersions(a, b string) (int, error) {
+	va, err := k8sversion.ParseGeneric(a)
+	if err != nil {
+		return 0, err
+	}
+	semver, err := va.Compare(b)
+	if err != nil || semver != 0 {
+		return semver, err
+	}
+	buildA, okA := gkeBuild(a)
+	buildB, okB := gkeBuild(b)
+	if !okA || !okB {
+		return 0, nil
+	}
+	return cmp.Compare(buildA, buildB), nil
+}
+
+// gkeBuild returns the build number of a GKE version, 1796000 for "v1.35.8-gke.1796000".
+func gkeBuild(v string) (int64, bool) {
+	_, buildStr, found := strings.Cut(v, "-gke.")
+	if !found {
+		return 0, false
+	}
+	build, err := strconv.ParseInt(buildStr, 10, 64)
+	return build, err == nil
 }
 
 // extractMinorVersion returns "major.minor" from a version string.

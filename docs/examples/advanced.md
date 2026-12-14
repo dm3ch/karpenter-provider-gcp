@@ -106,6 +106,8 @@ When `kubeReserved` does not set `cpu` or `memory`, Karpenter reserves what GKE 
 
 `kubeletConfiguration.kubeReserved` `cpu` and `memory` are the equivalent of GKE's [`reservedResourcesConfig`](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/node-system-config#system-resource-reservations) (`memoryReservedMib`, `cpuReservedMillicore`), so there is no separate field for it. They replace the default for the key they set. Unlike GKE, Karpenter does not require the value to be at least the default or below 50% of node capacity. GKE's documentation does not say whether `memoryReservedMib` includes the 100 MiB eviction threshold, which Karpenter models separately from `kubeReserved`; confirm the effective allocatable on a node before copying a GKE value.
 
+When the bootstrap pool runs GKE `1.36.6-gke.1146000` or later, the node also protects the `kubeReserved` `memory` value from reclaim for system processes such as the container runtime (`memory.min` on `system.slice`). Karpenter sets this protection from each node's own `kubeReserved` `memory`, so it matches the memory the kubelet withholds from pods. Karpenter does not cap the value. A `memory` reservation close to the machine's memory leaves little reclaimable memory, and the node can run out of memory during boot.
+
 When you set a partial `kubeReserved` (for example, only `cpu`), Karpenter preserves provider-computed defaults for unspecified keys like `ephemeral-storage` based on boot disk size.
 
 ### Eviction thresholds
@@ -313,6 +315,21 @@ resources:
 ```
 
 See [`examples/nodeclass/hugepages-gcenodeclass.yaml`](https://github.com/karpenter-gcp/karpenter-provider-gcp/blob/main/examples/nodeclass/hugepages-gcenodeclass.yaml) for a complete GCENodeClass and NodeOverlay, and [Manage HugePages](https://kubernetes.io/docs/tasks/manage-hugepages/scheduling-hugepages/) for how pods consume hugepages.
+
+## Kernel parameters (sysctls)
+
+Set `spec.linuxNodeConfig.sysctls` to set kernel parameters on the nodes that the GCENodeClass provisions. Karpenter passes them to the GKE node configuration installable (`gke-node-internal-config`), which applies them at boot.
+
+```yaml
+linuxNodeConfig:
+  sysctls:
+    net.core.somaxconn: "2048"
+    net.ipv4.tcp_rmem: "4096 87380 6291456"
+```
+
+Nodes keep the sysctls of the GKE node pool that Karpenter uses as its bootstrap template, and a parameter set in both takes the GCENodeClass value. With `sysctls` set, nodes fail to launch when the `gke-node-internal-config` installable in the bootstrap template has neither a `NODE_CONFIG_SYSCTL` nor a `MACHINE_TYPE` argument, or has a `NODE_CONFIG_SYSCTL` value that Karpenter can't parse as a JSON object.
+
+The field mirrors the GKE node pool [`linuxNodeConfig.sysctls`](https://docs.cloud.google.com/kubernetes-engine/docs/how-to/node-system-config#sysctl-options) setting. GKE only accepts the parameters and ranges on that list, but Karpenter accepts any parameter name that starts with a lowercase letter and is made of lowercase letters, digits, dots, underscores, and hyphens, and any non-empty value of printable ASCII characters other than commas and equals signs. Karpenter doesn't check that the node kernel supports a parameter or accepts its value.
 
 ## Shielded VM
 

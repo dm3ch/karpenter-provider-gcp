@@ -69,12 +69,12 @@ func NewController(
 	instanceProvider providerinstance.Provider,
 ) []controller.Controller {
 	controllers := []controller.Controller{
-		nodeclassstatus.NewController(kubeClient, imageProvider, gkeProvider, subnetProvider),
+		nodeclassstatus.NewController(kubeClient, imageProvider, gkeProvider, subnetProvider, nodePoolTemplateProvider),
 		nodepooltemplate.NewController(nodePoolTemplateProvider),
 		nodeclasstermination.NewController(kubeClient),
 		nodeclasshash.NewController(kubeClient),
 		instancetype.NewController(instanceTypeProvider),
-		csr.NewController(kubernetesInterface),
+		csr.NewController(kubernetesInterface, instanceProvider, gkeProvider),
 		controllerspricing.NewController(pricingProvider),
 		nodeclaimgc.NewController(kubeClient, cloudProvider),
 		gcecustommachinetype.NewController(kubeClient, authOptions, gkeProvider),

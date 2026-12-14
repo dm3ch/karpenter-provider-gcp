@@ -48,6 +48,10 @@ func (c *CloudProvider) isNodeClassDrifted(ctx context.Context, nodeClaim *karpv
 }
 
 func (c *CloudProvider) isImageDrifted(nodeClaim *karpv1.NodeClaim, nodeClass *v1alpha1.GCENodeClass) cloudprovider.DriftReason {
+	// An unknown image is not evidence that the node runs an outdated one.
+	if nodeClaim.Status.ImageID == "" {
+		return ""
+	}
 	for _, im := range nodeClass.Status.Images {
 		if imagefamily.SameImage(nodeClaim.Status.ImageID, im.SourceImage) {
 			return ""

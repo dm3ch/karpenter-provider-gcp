@@ -44,7 +44,7 @@ func TestResolveVersionForChannel_NormalisesChannelNameToUppercase(t *testing.T)
 		DefaultVersion: "1.35.3-gke.1737000",
 		ValidVersions:  []string{"1.35.3-gke.1737000"},
 	})
-	got, err := ResolveVersionForChannel(sc, "RAPID", "1.35.1")
+	got, err := ResolveVersionForChannel(sc, "RAPID", "1.35.4")
 	require.NoError(t, err)
 	require.Equal(t, "1.35.3-gke.1737000", got)
 }
@@ -68,7 +68,7 @@ func TestResolveVersionForChannel_SemverOrderNotLexicographic(t *testing.T) {
 		DefaultVersion: "1.35.0-gke.100000",
 		ValidVersions:  []string{"1.34.9-gke.900000", "1.34.10-gke.1000000"},
 	})
-	got, err := ResolveVersionForChannel(sc, "regular", "1.34.5")
+	got, err := ResolveVersionForChannel(sc, "regular", "1.34.11")
 	require.NoError(t, err)
 	require.Equal(t, "1.34.10-gke.1000000", got)
 }
@@ -99,7 +99,50 @@ func TestResolveVersionForChannel_EmptyDefaultVersionFallsToValidVersions(t *tes
 		DefaultVersion: "",
 		ValidVersions:  []string{"1.34.6-gke.1068000"},
 	})
-	got, err := ResolveVersionForChannel(sc, "extended", "1.34.0")
+	got, err := ResolveVersionForChannel(sc, "extended", "1.34.7")
 	require.NoError(t, err)
 	require.Equal(t, "1.34.6-gke.1068000", got)
+}
+
+func TestResolveVersionForChannel_CapsAtControlPlanePatch(t *testing.T) {
+	sc := makeServerConfig(&containerv1.ReleaseChannelConfig{
+		Channel:        "REGULAR",
+		DefaultVersion: "1.36.4-gke.2377000",
+		ValidVersions:  []string{"1.36.4-gke.2377000", "1.35.9-gke.1673000", "1.35.8-gke.1796000", "1.35.7-gke.1500000"},
+	})
+	got, err := ResolveVersionForChannel(sc, "regular", "v1.35.8-gke.1796000")
+	require.NoError(t, err)
+	require.Equal(t, "1.35.8-gke.1796000", got)
+}
+
+func TestResolveVersionForChannel_CapsAtControlPlaneBuild(t *testing.T) {
+	sc := makeServerConfig(&containerv1.ReleaseChannelConfig{
+		Channel:        "REGULAR",
+		DefaultVersion: "1.35.8-gke.1900000",
+		ValidVersions:  []string{"1.35.8-gke.1900000", "1.35.8-gke.1700000"},
+	})
+	got, err := ResolveVersionForChannel(sc, "regular", "v1.35.8-gke.1796000")
+	require.NoError(t, err)
+	require.Equal(t, "1.35.8-gke.1700000", got)
+}
+
+func TestResolveVersionForChannel_FallsBackToControlPlaneVersion(t *testing.T) {
+	sc := makeServerConfig(&containerv1.ReleaseChannelConfig{
+		Channel:        "REGULAR",
+		DefaultVersion: "1.36.4-gke.2377000",
+		ValidVersions:  []string{"1.36.4-gke.2377000", "1.35.9-gke.1673000"},
+	})
+	got, err := ResolveVersionForChannel(sc, "regular", "v1.35.8-gke.1796000")
+	require.NoError(t, err)
+	require.Equal(t, "1.35.8-gke.1796000", got)
+}
+
+func TestResolveVersionForChannel_OrdersEligibleBuildsNumerically(t *testing.T) {
+	sc := makeServerConfig(&containerv1.ReleaseChannelConfig{
+		Channel:       "REGULAR",
+		ValidVersions: []string{"1.35.8-gke.900000", "1.35.8-gke.1000000"},
+	})
+	got, err := ResolveVersionForChannel(sc, "regular", "v1.35.8-gke.1100000")
+	require.NoError(t, err)
+	require.Equal(t, "1.35.8-gke.1000000", got)
 }

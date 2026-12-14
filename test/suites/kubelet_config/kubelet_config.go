@@ -281,6 +281,32 @@ var _ = DescribeTable("kubeletConfiguration honored on provisioned nodes (#398)"
 		// node class overlay as one 24Gi reservation.
 		assertOnNode: swapNodeAssertion{encrypted: false, wantSwapGiB: 4, wantBootDiskGiB: 100, wantKubeReserved: "24Gi"}.assert,
 	}, SpecTimeout(15*time.Minute)),
+
+	// vm.* parameters are not namespaced, so a pod reads the host kernel's value.
+	// 7 differs from the kernel default of 10 and from GKE's node defaults.
+	Entry("COS: linuxNodeConfig sysctls reach the host kernel", kubeletConfigCase{
+		tc: environment.TestCase{
+			CapacityType:  karpv1.CapacityTypeOnDemand,
+			Arch:          karpv1.ArchitectureAmd64,
+			Families:      []string{"n2"},
+			InstanceTypes: []string{"n2-standard-2"},
+			ImageFamily:   gcpv1alpha1.ImageFamilyContainerOptimizedOS,
+		},
+		linuxNodeConfig: map[string]any{"sysctls": map[string]any{"vm.dirty_background_ratio": "7"}},
+		assertOnNode:    assertHostSysctl("vm.dirty_background_ratio", "7"),
+	}, SpecTimeout(15*time.Minute)),
+
+	Entry("Ubuntu: linuxNodeConfig sysctls reach the host kernel", kubeletConfigCase{
+		tc: environment.TestCase{
+			CapacityType:  karpv1.CapacityTypeOnDemand,
+			Arch:          karpv1.ArchitectureAmd64,
+			Families:      []string{"n2"},
+			InstanceTypes: []string{"n2-standard-2"},
+			ImageFamily:   gcpv1alpha1.ImageFamilyUbuntu,
+		},
+		linuxNodeConfig: map[string]any{"sysctls": map[string]any{"vm.dirty_background_ratio": "7"}},
+		assertOnNode:    assertHostSysctl("vm.dirty_background_ratio", "7"),
+	}, SpecTimeout(15*time.Minute)),
 )
 
 func shutdownConfigCase(capacityType string, config map[string]any, total, critical time.Duration) kubeletConfigCase {
@@ -565,6 +591,62 @@ func guaranteedPodCPUCount(ctx context.Context, node *corev1.Node) int {
 	count, err := countCPUs(strings.TrimSpace(list))
 	Expect(err).NotTo(HaveOccurred(), "parsing CPU probe output %q", logs)
 	return count
+}
+
+// assertHostSysctl returns an assertion that runs a short node-bound probe and
+// requires the host kernel parameter to hold the value the GCENodeClass set.
+func assertHostSysctl(name, want string) func(context.Context, *corev1.Node) {
+	return func(ctx context.Context, node *corev1.Node) {
+		probe := node.Name + "-sysctl-probe"
+		path := "/host/proc/sys/" + strings.ReplaceAll(name, ".", "/")
+		noGrace := int64(0)
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      probe,
+				Namespace: environment.TestNamespace,
+				Labels:    map[string]string{environment.E2EOwnerLabel: "true"},
+			},
+			Spec: corev1.PodSpec{
+				NodeName:                      node.Name,
+				RestartPolicy:                 corev1.RestartPolicyNever,
+				TerminationGracePeriodSeconds: &noGrace,
+				Tolerations:                   []corev1.Toleration{{Operator: corev1.TolerationOpExists}},
+				Containers: []corev1.Container{{
+					Name:    "probe",
+					Image:   nodeProbeImage,
+					Command: []string{"cat", path},
+					SecurityContext: &corev1.SecurityContext{
+						AllowPrivilegeEscalation: lo.ToPtr(false),
+						ReadOnlyRootFilesystem:   lo.ToPtr(true),
+						Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+					},
+					VolumeMounts: []corev1.VolumeMount{{Name: "proc-sys", MountPath: "/host/proc/sys", ReadOnly: true}},
+				}},
+				Volumes: []corev1.Volume{hostDirectoryVolume("proc-sys", "/proc/sys")},
+			},
+		}
+
+		pods := env.KubeClient.CoreV1().Pods(environment.TestNamespace)
+		_, err := pods.Create(ctx, pod, metav1.CreateOptions{})
+		Expect(err).NotTo(HaveOccurred(), "creating sysctl probe pod %s", probe)
+		DeferCleanup(func(ctx context.Context) {
+			_ = pods.Delete(ctx, probe, metav1.DeleteOptions{})
+		})
+
+		Eventually(func(g Gomega) corev1.PodPhase {
+			current, err := pods.Get(ctx, probe, metav1.GetOptions{})
+			g.Expect(err).NotTo(HaveOccurred())
+			return current.Status.Phase
+		}).WithContext(ctx).WithTimeout(5 * time.Minute).WithPolling(environment.DefaultPollInterval).
+			Should(Or(Equal(corev1.PodSucceeded), Equal(corev1.PodFailed)))
+
+		logs, err := pods.GetLogs(probe, &corev1.PodLogOptions{}).DoRaw(ctx)
+		Expect(err).NotTo(HaveOccurred(), "reading sysctl probe logs")
+		current, err := pods.Get(ctx, probe, metav1.GetOptions{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(current.Status.Phase).To(Equal(corev1.PodSucceeded), "sysctl probe on node %s failed:\n%s", node.Name, logs)
+		Expect(strings.TrimSpace(string(logs))).To(Equal(want), "%s on node %s", name, node.Name)
+	}
 }
 
 // countCPUs returns the number of CPUs in a kernel CPU list such as "2" or "0-3,6".

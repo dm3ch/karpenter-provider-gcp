@@ -88,6 +88,8 @@ kubectl describe gcenodeclass <name>
 
 Check `status.conditions`. The `ImagesReady` condition shows whether Karpenter can resolve the configured image.
 
+The `NodePoolTemplateReady` condition shows whether bootstrap pool discovery succeeded. When it is `False` with reason `NodePoolTemplateNotReady`, the message holds the discovery error, for example a pinned pool that is missing or not `RUNNING` or `RUNNING_WITH_ERROR`. See [Bootstrap pool](bootstrap-pool.md).
+
 Use the condition message and [available-image commands](image-management.md#finding-available-versions) to distinguish configuration errors from publication delays:
 
 | Reason                  | Meaning                                                                                  | Action / retry                                                                                                         |
@@ -162,6 +164,7 @@ Karpenter runs a CSR approver controller that approves kubelet client CSRs (sign
 - The usages include `client auth` and are limited to `digital signature`, `key encipherment`, and `client auth`.
 - One of these is true:
   - The requester is a GKE bootstrap identity, `kubelet-nodepool-bootstrap` or `kubelet-bootstrap`, and `<name>` is the instance of a non-deleting GCE NodeClaim with `Launched=True` that has not registered yet.
+  - The exact legacy requester `kubelet` meets the [separate cluster-controlled legacy contract](security/csr-approval.md#legacy-bootstrap-with-shielded-gke-nodes-disabled): a cluster with Shielded GKE Nodes disabled, a live VM matching the NodeClaim's recorded ID and UID label, and an allowed `SubjectAccessReview`.
   - The requester is `system:node:<name>` in the authenticated `system:nodes` group, renewing its own certificate. A GCE NodeClaim has `Registered=True`, with both its node name and GCE instance name matching `<name>`. Self-renewal remains allowed during drain/deletion.
 
 Eligible NodeClaims must reference this provider's `GCENodeClass` and have a complete GCE ProviderID. See the [CSR approval security contract](security/csr-approval.md) for the authorization boundary, regression checks and remaining limitations.
@@ -174,7 +177,13 @@ The controller leaves every other CSR pending for GKE or a cluster administrator
 kubectl get csr
 ```
 
-Pending CSRs for Karpenter nodes should be approved automatically. If they are stuck in `Pending`, check the Karpenter controller logs for CSR-related errors (the reason a CSR was not approved is logged at debug level) and verify that the controller has the `certificates.k8s.io` RBAC permission to approve CSRs.
+Pending CSRs for Karpenter nodes should be approved automatically. If they are stuck in `Pending`, check the Karpenter controller logs for CSR-related errors (the reason a CSR was not approved is logged at debug level) and verify:
+
+- the controller has the `certificates.k8s.io` RBAC permission to approve CSRs and, for legacy requests, the `authorization.k8s.io` permission to create `subjectaccessreviews`;
+- for a `kubelet` (legacy) request, the cluster really has Shielded GKE Nodes disabled and the controller can read the cluster (`container.clusters.get`). An enabled, absent or unreadable setting leaves the request pending, and the debug log names the reason. The controller reads it again on every attempt, but only for the first 15 minutes of the request's life (the kubelet gives up on it then): after changing the setting, wait for the kubelet's next request;
+- the NodeClaim has the `karpenter.k8s.gcp/instance-numeric-id` annotation and its VM carries the NodeClaim UID label. Claims launched by an earlier release have neither, so a legacy request for them stays pending; replace them. A VM created before this release is also no longer adopted by a new NodeClaim: its create reports `InstanceIncarnationUnknown` until the stale VM is deleted.
+
+The controller checks a request that is not approvable yet again after 2 seconds, then after half its age, and stops when the request is 15 minutes old, because the kubelet then gives up on it and asks with a new request.
 
 ---
 
@@ -393,6 +402,23 @@ gcloud compute images describe <image-name> --project <image-project> --format="
 If the `NodeClaim` `Launched` condition reports the reason `BootDiskTooSmall`, and the NodeClaim has a `BootDiskTooSmall` Warning event, GCE rejected the boot disk because it is smaller than the boot image ("Requested disk size cannot be smaller than the image size"). The Ubuntu per-patch image used on GKE 1.36 and later is 12 GiB, so an explicit boot disk of 10 or 11 GiB fails; the COS per-patch images are larger still (15 GiB).
 
 Raise `sizeGiB` of the boot disk (`spec.disks[]` with `boot: true`) in the GCENodeClass to at least the image size. The problem affects every instance type, so Karpenter does not try the next one or mark any offering unavailable, and the launch succeeds after the NodeClass is updated.
+
+---
+
+## NodeClaim is replaced at launch with `InstanceIncarnationUnknown`
+
+If a `NodeClaim` is deleted right after its creation and its Warning event `InsufficientCapacityError` says `InstanceIncarnationUnknown: instance "karpenter-<nodeclaim-name>" has no NodeClaim UID label`, a VM with that name already existed, but Karpenter cannot confirm that it launched that VM for the NodeClaim. Karpenter labels each VM it launches with the NodeClaim UID in the GCE label `karpenter-k8s-gcp-nodeclaim-uid`, and a VM launched by an earlier release has no such label. This happens when a launch that started before an upgrade is retried after it.
+
+If the existing VM carries the UID of a different NodeClaim, or a numeric ID other than the one recorded in the `karpenter.k8s.gcp/instance-numeric-id` annotation, the event instead says `instance is owned by another NodeClaim`. Karpenter does not launch a second VM with the same name.
+
+In both cases, no action is needed. Karpenter deletes the NodeClaim at once so that provisioning for other NodePools is not blocked, garbage-collects the leftover VM, and launches the replacement NodeClaim's VM. The disruption metric counts these deletions as insufficient capacity, and the pods nominated for the claim get the same Warning event.
+
+If the VM is still there more than five minutes after the NodeClaim was deleted, find its zone and delete it:
+
+```sh
+gcloud compute instances list --filter="name=karpenter-<nodeclaim-name>" --format="table(name,zone.basename(),labels)"
+gcloud compute instances delete karpenter-<nodeclaim-name> --zone <zone>
+```
 
 ---
 

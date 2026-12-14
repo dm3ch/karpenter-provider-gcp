@@ -72,7 +72,6 @@ type Provider interface {
 	LivenessProbe(*http.Request) error
 	List(ctx context.Context, nodeClass *v1alpha1.GCENodeClass) ([]*cloudprovider.InstanceType, error)
 	UpdateInstanceTypes(ctx context.Context) error
-	UpdateInstanceTypeOfferings(ctx context.Context) error
 	// GetMachineType returns a cached GCE machine type, if present.
 	GetMachineType(name string) *computepb.MachineType
 }
@@ -91,6 +90,8 @@ type DefaultProvider struct {
 	instanceTypesByName    map[string]*computepb.MachineType
 	instanceTypesOfferings map[string]sets.Set[string]
 	instanceTypesSeqNum    uint64
+	firstRefreshDone       chan struct{}
+	firstRefreshOnce       sync.Once
 	cm                     *pretty.ChangeMonitor
 
 	// customMachineTypePrices holds the operator-supplied prices for Ready
@@ -131,6 +132,7 @@ func NewDefaultProvider(ctx context.Context, authOptions *auth.Credential, prici
 		kubeClient:               kubeClient,
 		staticInstanceTypesCache: cache.New(StaticInstanceTypesCacheTTL, staticInstanceTypesCacheCleanup),
 		instanceTypesOfferings:   make(map[string]sets.Set[string]),
+		firstRefreshDone:         make(chan struct{}),
 		unavailableOfferings:     unavailableOfferingsCache,
 		cm:                       pretty.NewChangeMonitor(),
 		instanceTypesSeqNum:      0,
@@ -156,6 +158,10 @@ func (p *DefaultProvider) validateState() error {
 }
 
 func (p *DefaultProvider) List(ctx context.Context, nodeClass *v1alpha1.GCENodeClass) ([]*cloudprovider.InstanceType, error) {
+	if err := p.waitForInstanceTypes(ctx); err != nil {
+		return nil, err
+	}
+
 	p.muInstanceTypesInfo.RLock()
 	defer p.muInstanceTypesInfo.RUnlock()
 
@@ -174,6 +180,23 @@ func (p *DefaultProvider) List(ctx context.Context, nodeClass *v1alpha1.GCENodeC
 	}
 
 	return p.injectOfferings(ctx, staticInstanceTypes, zones, nodeClass.Status.Images), nil
+}
+
+// waitForInstanceTypes blocks List until the first refresh finishes, successfully or not.
+func (p *DefaultProvider) waitForInstanceTypes(ctx context.Context) error {
+	p.muInstanceTypesInfo.RLock()
+	initialized := len(p.instanceTypesByName) > 0
+	p.muInstanceTypesInfo.RUnlock()
+	if initialized || p.firstRefreshDone == nil {
+		return nil
+	}
+
+	select {
+	case <-p.firstRefreshDone:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("waiting for instance types: %w", ctx.Err())
+	}
 }
 
 func (p *DefaultProvider) getStaticInstanceTypes(ctx context.Context, nodeClass *v1alpha1.GCENodeClass) ([]staticInstanceType, error) {
@@ -347,44 +370,32 @@ func (p *DefaultProvider) createOffering(zone, capacityType string, price float6
 	}
 }
 
-func (p *DefaultProvider) UpdateInstanceTypeOfferings(ctx context.Context) error {
-	p.muInstanceTypesInfo.Lock()
-	defer p.muInstanceTypesInfo.Unlock()
-
-	types, err := p.getInstanceTypes(ctx)
-	if err != nil {
-		return fmt.Errorf("getting instance type offerings: %w", err)
-	}
-	customTypes, _, err := p.listCustomMachineTypes(ctx)
-	if err != nil {
-		return fmt.Errorf("getting custom machine type offerings: %w", err)
-	}
-	types = append(types, customTypes...)
-
-	newInstanceTypesOfferings := make(map[string]sets.Set[string])
+// buildInstanceTypeOfferings maps each machine type name to the zones it is offered in.
+func buildInstanceTypeOfferings(types []*computepb.MachineType) map[string]sets.Set[string] {
+	offerings := make(map[string]sets.Set[string])
 	for _, mt := range types {
-		ofs, ok := newInstanceTypesOfferings[*mt.Name]
+		if mt.Name == nil || mt.Zone == nil {
+			continue
+		}
+		ofs, ok := offerings[*mt.Name]
 		if !ok {
 			ofs = sets.New[string]()
 		}
-
 		zone := *mt.Zone
 		if lastSlash := strings.LastIndex(zone, "/"); lastSlash != -1 {
 			zone = zone[lastSlash+1:]
 		}
-		newInstanceTypesOfferings[*mt.Name] = ofs.Insert(zone)
+		offerings[*mt.Name] = ofs.Insert(zone)
 	}
-	p.instanceTypesOfferings = newInstanceTypesOfferings
-
-	log.FromContext(ctx).
-		WithValues("newInstanceTypesOfferings count", len(newInstanceTypesOfferings)).
-		Info("updated instance type offerings from aggregated list", "region", p.authOptions.Region)
-	return nil
+	return offerings
 }
 
 func (p *DefaultProvider) UpdateInstanceTypes(ctx context.Context) error {
 	p.muInstanceTypesInfo.Lock()
 	defer p.muInstanceTypesInfo.Unlock()
+	if p.firstRefreshDone != nil {
+		defer p.firstRefreshOnce.Do(func() { close(p.firstRefreshDone) })
+	}
 
 	types, err := p.getInstanceTypes(ctx)
 	if err != nil {
@@ -402,7 +413,12 @@ func (p *DefaultProvider) UpdateInstanceTypes(ctx context.Context) error {
 		p.staticInstanceTypesCache.Flush()
 	}
 	p.instanceTypesByName = byName
+	p.instanceTypesOfferings = buildInstanceTypeOfferings(types)
 	p.customMachineTypePrices = customPrices
+
+	log.FromContext(ctx).
+		WithValues("instanceTypes count", len(p.instanceTypesOfferings)).
+		Info("updated instance types and offerings from aggregated list", "region", p.authOptions.Region)
 
 	return nil
 }

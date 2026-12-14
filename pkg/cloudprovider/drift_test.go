@@ -205,6 +205,12 @@ func TestIsImageDrifted(t *testing.T) {
 			want:      ImageDrift,
 		},
 		{
+			name:      "no drift when the image the node runs is unknown",
+			nodeClaim: claim("", map[string]string{corev1.LabelArchStable: "amd64"}),
+			nodeClass: class(newAMD64CPUImage, newARM64CPUImage),
+			want:      "",
+		},
+		{
 			name:      "no drift when the node still runs a published image",
 			nodeClaim: claim(amd64Image, map[string]string{corev1.LabelArchStable: "amd64"}),
 			nodeClass: class(amd64CPUImage, arm64CPUImage),

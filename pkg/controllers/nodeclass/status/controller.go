@@ -35,6 +35,7 @@ import (
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis/v1alpha1"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/gke"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/imagefamily"
+	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/nodepooltemplate"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/subnet"
 )
 
@@ -45,15 +46,17 @@ type nodeClassStatusReconciler interface {
 type Controller struct {
 	kubeClient client.Client
 
-	image       *Image
-	subnetRange *SubnetRange
+	image            *Image
+	subnetRange      *SubnetRange
+	nodePoolTemplate *NodePoolTemplate
 }
 
-func NewController(kubeClient client.Client, imageProvider imagefamily.Provider, gkeProvider gke.Provider, subnetProvider subnet.Provider) *Controller {
+func NewController(kubeClient client.Client, imageProvider imagefamily.Provider, gkeProvider gke.Provider, subnetProvider subnet.Provider, nodePoolTemplateProvider nodepooltemplate.Provider) *Controller {
 	return &Controller{
-		kubeClient:  kubeClient,
-		image:       &Image{imageProvider: imageProvider},
-		subnetRange: &SubnetRange{gkeProvider: gkeProvider, subnetProvider: subnetProvider},
+		kubeClient:       kubeClient,
+		image:            &Image{imageProvider: imageProvider},
+		subnetRange:      &SubnetRange{gkeProvider: gkeProvider, subnetProvider: subnetProvider},
+		nodePoolTemplate: &NodePoolTemplate{provider: nodePoolTemplateProvider},
 	}
 }
 
@@ -71,6 +74,9 @@ func (c *Controller) Reconcile(ctx context.Context, nodeClass *v1alpha1.GCENodeC
 			return reconcile.Result{}, err
 		}
 	}
+	if synced, _ := c.nodePoolTemplate.provider.SyncStatus(ctx); !synced {
+		return reconcile.Result{RequeueAfter: nodePoolTemplateRetryInterval}, nil
+	}
 	stored := nodeClass.DeepCopy()
 
 	var results []reconcile.Result
@@ -78,6 +84,7 @@ func (c *Controller) Reconcile(ctx context.Context, nodeClass *v1alpha1.GCENodeC
 	for _, reconciler := range []nodeClassStatusReconciler{
 		c.image,
 		c.subnetRange,
+		c.nodePoolTemplate,
 	} {
 		res, err := reconciler.Reconcile(ctx, nodeClass)
 		errs = multierr.Append(errs, err)

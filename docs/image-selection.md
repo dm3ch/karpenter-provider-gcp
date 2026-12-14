@@ -21,11 +21,11 @@ spec:
 
 Each term in `imageSelectorTerms` must use exactly one of three selection modes:
 
-| Mode              | Fields               | Behavior                                                                                        |
-|-------------------|----------------------|-------------------------------------------------------------------------------------------------|
-| Channel reference | `family` + `channel` | Resolves to the GKE build promoted for that channel. Nodes drift when GKE promotes a new build. |
-| Version pin       | `family` + `version` | Fixed image. Nodes never drift from image changes.                                              |
-| Raw image ID      | `id`                 | Explicit GCE image URL. Nodes never drift from image changes.                                   |
+| Mode              | Fields               | Behavior                                                                                                              |
+|-------------------|----------------------|-----------------------------------------------------------------------------------------------------------------------|
+| Channel reference | `family` + `channel` | Resolves to the channel's GKE build, never newer than the control plane. Nodes drift when the resolved build changes. |
+| Version pin       | `family` + `version` | Fixed image. Nodes never drift from image changes.                                                                    |
+| Raw image ID      | `id`                 | Explicit GCE image URL. Nodes never drift from image changes.                                                         |
 
 Images must be `READY` before use. Family discovery excludes `DEPRECATED`, `OBSOLETE`, and `DELETED` images; raw `id` selectors check status but not deprecation.
 
@@ -39,7 +39,15 @@ imageSelectorTerms:
     channel: stable
 ```
 
-When GKE promotes a new build for the channel, Karpenter marks existing nodes as drifted and replaces them according to your disruption budgets.
+GKE never runs nodes ahead of the control plane. Karpenter resolves the channel to a build that isn't newer than the control-plane version:
+
+- If the channel's default build is for the cluster's minor version and isn't newer than the control plane, Karpenter uses it.
+- Otherwise, Karpenter uses the newest build the channel lists for the cluster's minor version that isn't newer than the control plane.
+- If the channel lists no such build, Karpenter uses the control plane's own GKE version.
+
+Karpenter compares builds by Kubernetes patch version, then by GKE build number (`-gke.N`).
+
+When the resolved build changes, Karpenter marks existing nodes as drifted and replaces them according to your disruption budgets. The resolved build changes when GKE promotes a new build for the channel or upgrades the control plane. A promoted build that is newer than your control plane reaches nodes only after the control plane is upgraded to it.
 
 Available channels:
 
@@ -100,7 +108,7 @@ Resolved `status.images[]` rows include `kubernetesVersion`, the core GKE releas
 - **Ubuntu:** use one exact API-server version snapshot for both minor-scoped image discovery and bootstrap. An Ubuntu date pin fixes the OS image, not the kubelet release. Image discovery uses the Ubuntu image project that serves that minor (see [OS families](#os-families)).
 - **Opaque custom image IDs:** keep the pinned image/architecture and use an exact API-server version snapshot. A custom-project image is not treated as official COS merely because its name resembles one. Custom images must be compatible with the chosen bootstrap release.
 
-Core server/manifests URLs and hashes, `KUBELET_VERSION`, `configure-sh` and `user-data` come from the selected release's public GKE distribution, not the source pool. Legacy SALT fields and the competing source startup script are not inherited. Other source runtime policy, including `RENDERED_INSTALLABLES`, remains unchanged under the accepted compatibility assumption, except for the `MEMORY_RESERVED_MB` and `MACHINE_TYPE` installable arguments, which are set for the machine being launched; see [Bootstrap pool selection](bootstrap-pool.md#core-bootstrap-release-and-architecture).
+Core server/manifests URLs and hashes, `KUBELET_VERSION`, `configure-sh` and `user-data` come from the selected release's public GKE distribution, not the source pool. Legacy SALT fields and the competing source startup script are not inherited. Other source runtime policy, including `RENDERED_INSTALLABLES`, remains unchanged under the accepted compatibility assumption, except for the `MEMORY_RESERVED_MB` and `MACHINE_TYPE` installable arguments, which are set for the machine being launched, and the `NODE_CONFIG_SYSCTL` argument, which is merged with the GCENodeClass `spec.linuxNodeConfig.sysctls`; see [Bootstrap pool selection](bootstrap-pool.md#core-bootstrap-release-and-architecture).
 
 The controller needs HTTPS access to `https://storage.googleapis.com/gke-release/kubernetes/release/` for small scripts and checksum sidecars. It caches complete verified bundles with a bounded cache. Nodes use matching preloads or fetch the corresponding archives; an artifact lookup/integrity failure stops a new launch rather than falling back to source artifacts or marking capacity unavailable. No new mirror/alternate-universe endpoint setting is introduced.
 
@@ -201,7 +209,7 @@ spec:
 
 ## Drift and disruption
 
-When using `channel:` terms, nodes are marked as drifted when GKE promotes a new build for the channel. Karpenter replaces drifted nodes according to your NodePool's disruption budgets.
+When using `channel:` terms, nodes are marked as drifted when the channel build Karpenter resolves changes. That build is never newer than the control plane, as [Channel reference (live)](#channel-reference-live) describes. Karpenter replaces drifted nodes according to your NodePool's disruption budgets.
 
 Image drift requires ready resolution and a replacement compatible with the node's actual architecture/GPU variant. An amd64 update alone does not drift arm64 or GPU nodes. This guard does not suppress configuration drift.
 

@@ -140,7 +140,7 @@ func TestListSchedulesOntoRegisteredCustomMachineType(t *testing.T) {
 		staticInstanceTypesCache: cache.New(StaticInstanceTypesCacheTTL, staticInstanceTypesCacheCleanup),
 	}
 
-	// Exercise the same merge logic UpdateInstanceTypes/UpdateInstanceTypeOfferings use,
+	// Exercise the same merge logic UpdateInstanceTypes uses,
 	// without a live machineTypesClient for the (here empty) aggregated-list side.
 	customTypes, customPrices, err := p.listCustomMachineTypes(ctx)
 	require.NoError(t, err)

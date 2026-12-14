@@ -91,7 +91,7 @@ imageSelectorTerms:
     channel: stable   # or: rapid, regular, extended, cluster
 ```
 
-When GKE promotes a new build for the channel, Karpenter marks existing nodes as drifted and replaces them according to your disruption budgets.
+When the channel build Karpenter resolves changes, Karpenter marks existing nodes as drifted and replaces them according to your disruption budgets. Karpenter never resolves a build newer than the control plane. See [Channel reference (live)](image-selection.md#channel-reference-live).
 
 ### Option 2: Pin to a specific version
 

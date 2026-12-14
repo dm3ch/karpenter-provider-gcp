@@ -4,11 +4,43 @@
 
 ## Unreleased
 
+### Launched VMs are recorded by numeric ID and NodeClaim UID
+
+New VMs carry a `karpenter-k8s-gcp-nodeclaim-uid` label with the NodeClaim UID, and the claim records the VM's numeric Compute Engine ID in `karpenter.k8s.gcp/instance-numeric-id`, so a VM recreated under the same name can be told apart from the one Karpenter launched. A same-named VM that belongs to another NodeClaim is no longer adopted. A NodeClaim still mid-launch when you upgrade can find a VM from the earlier release, which has no label, and does not adopt it: its create reports `InstanceIncarnationUnknown` as an insufficient-capacity error, Karpenter deletes the claim at once, and a new claim launches a new VM; see [troubleshooting](docs/troubleshooting.md#nodeclaim-is-replaced-at-launch-with-instanceincarnationunknown). Nodes launched by an earlier release are not changed or replaced, but until they are replaced they carry no VM ID and cannot use the attested enrollment added later in this stack.
+
+### Adopted VMs keep their boot image: `compute.disks.get` required
+
+When a launch is retried and Karpenter adopts the VM from the earlier attempt, it now reads that VM's boot image from its boot disk, because Compute Engine does not return the image on `instances.get` or `instances.list`. Previously the NodeClaim got an empty `status.imageID` and was replaced with `ImageDrift` right after launch. A NodeClaim whose image is unknown is no longer reported as image-drifted.
+
+**Action required:** update the controller's custom IAM role from [`deploy/iam/karpenter-controller-role.yaml`](deploy/iam/karpenter-controller-role.yaml) to add `compute.disks.get` before upgrading. Without it, provisioning still succeeds, but an adopted VM's NodeClaim has no `status.imageID` and is not replaced when its image drifts.
+
+### Kubelet enrollment on clusters with Shielded GKE Nodes disabled
+
+With Shielded GKE Nodes disabled, GKE nodes enroll as the legacy `kubelet` requester without a TPM proof. The controller now approves this only for the initial enrollment of one launched, unregistered NodeClaim whose live VM matches the numeric instance ID recorded on the claim and carries its NodeClaim UID label, only while a fresh read of the cluster setting (existing `container.clusters.get`) says disabled, and only if the original requester is allowed to `create certificatesigningrequests/nodeclient`. This is weaker than a TPM proof: the VM association does not show who sent the request, and a holder of the shared credential can ask for another eligible pending claim. See the [CSR approval contract](docs/security/csr-approval.md#legacy-bootstrap-with-shielded-gke-nodes-disabled).
+
+Nothing changes for clusters with Shielded GKE Nodes enabled: the `kubelet-nodepool-bootstrap`, `kubelet-bootstrap` and self-renewal approvals are unchanged, and no node is replaced.
+
+- The chart adds `create` on `subjectaccessreviews` to the controller's ClusterRole. If you manage RBAC yourself, add it. No GCP IAM change is needed.
+- New VMs carry a NodeClaim UID label and the claim records the VM ID in `karpenter.k8s.gcp/instance-numeric-id`. Claims and VMs created earlier have neither, so a legacy request for them stays pending, and an unlabelled VM is no longer adopted by a new claim (`InstanceIncarnationUnknown`). There is no backfill.
+- **Not validated** on real GKE: the legacy path (it has unit tests only), certificate rotation and drain-time re-enrollment. See [Proposal 0015](proposals/0015-gce-instance-bound-csr-approval.md).
+
+## v0.9.0
+
+### Upgrading from v0.8.0 or earlier: CSR approval is restricted
+
+v0.8.2 fixed a security issue in kubelet client CSR approval ([GHSA-54c4-fghw-84cc](https://github.com/karpenter-gcp/karpenter-provider-gcp/security/advisories/GHSA-54c4-fghw-84cc)). The controller approves a `kube-apiserver-client-kubelet` CSR only for a node that belongs to a Karpenter NodeClaim. It does not approve `kubelet-serving` CSRs. The chart ClusterRole keeps only `get`, `list` and `watch` on `certificatesigningrequests`, `update` on `certificatesigningrequests/approval`, and `approve` for the `kube-apiserver-client-kubelet` signer. If you manage this ClusterRole outside the chart, or if you relied on Karpenter to approve CSRs for other nodes, update your setup before you upgrade. See [CSR approval](docs/security/csr-approval.md).
+
 ### Default memory and CPU reservations follow the GKE density-aware formula
 
 New nodes whose selected bootstrap release is `1.36.6-gke.1146000` or later, including every 1.37 release, reserve memory as the lower of the earlier tiered reservation and `15 MiB × maxPods + BaseOverhead` (500 MiB on COS, 700 MiB on Ubuntu), and cap the CPU reservation at 1000m, matching GKE node pools. On a 16 GiB COS node with 110 pods the memory reservation falls from 2662 MiB to 2150 MiB, so nodes report more allocatable memory and workloads may pack onto fewer nodes. Existing nodes are unchanged until replaced. Node classes with the `Custom` image family keep the earlier formula.
 
 To keep the earlier values, set `spec.kubeletConfiguration.kubeReserved` `cpu` and `memory` explicitly. See [Default CPU and memory reservations](docs/examples/advanced.md#default-cpu-and-memory-reservations).
+
+### System memory protection follows each node's `kubeReserved` memory
+
+On GKE `1.36.6-gke.1146000` and later, nodes set `memory.min` on `system.slice` from the `MEMORY_RESERVED_MB` value in their bootstrap configuration, which protects that much memory for system services from reclaim. Karpenter copied that value from the source node pool, so every node got the source pool's reservation regardless of its size (for example, 1819 MiB from an `n2-standard-2` pool), and nodes with 2 GiB of memory ran out of memory during boot. Karpenter now sets it to each node's own `kubeReserved` `memory`, so the protected amount matches what the kubelet withholds from pods. Existing nodes are unchanged until replaced.
+
+If you set a low `spec.kubeletConfiguration.kubeReserved` `memory`, the container runtime and other system services get that lower protection instead of the source pool's value. Karpenter does not cap the value; a reservation close to the machine's memory can make the node run out of memory during boot. See [Default CPU and memory reservations](docs/examples/advanced.md#default-cpu-and-memory-reservations).
 
 ### Karpenter creates the Node on GKE control plane node creation clusters
 

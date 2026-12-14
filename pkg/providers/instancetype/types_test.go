@@ -19,14 +19,18 @@ package instancetype
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	compute "cloud.google.com/go/compute/apiv1"
 	"cloud.google.com/go/compute/apiv1/computepb"
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/api/option"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/sets"
@@ -1714,4 +1718,111 @@ func TestListCacheKeyCoversBootDiskSwap(t *testing.T) {
 	require.NotEqual(t, smallReserved, largeReserved, "a different explicit swap size must not reuse the cached reservation")
 	require.NotEqual(t, smallReserved, automaticReserved, "an automatic size must not reuse an explicit size's reservation")
 	require.Equal(t, smallReserved, reserved(small), "one configuration keeps returning its own reservation")
+}
+
+func TestBuildInstanceTypeOfferings(t *testing.T) {
+	types := []*computepb.MachineType{
+		{Name: lo.ToPtr("n2-standard-4"), Zone: lo.ToPtr("projects/test/zones/us-east4-a")},
+		{Name: lo.ToPtr("n2-standard-4"), Zone: lo.ToPtr("projects/test/zones/us-east4-b")},
+		{Name: lo.ToPtr("c2d-highcpu-8"), Zone: lo.ToPtr("us-east4-c")},
+		{Name: nil, Zone: lo.ToPtr("us-east4-a")},
+		{Name: lo.ToPtr("missing-zone"), Zone: nil},
+	}
+
+	offerings := buildInstanceTypeOfferings(types)
+	assert.Len(t, offerings, 2)
+	assert.ElementsMatch(t, []string{"us-east4-a", "us-east4-b"}, offerings["n2-standard-4"].UnsortedList())
+	assert.ElementsMatch(t, []string{"us-east4-c"}, offerings["c2d-highcpu-8"].UnsortedList())
+}
+
+func TestWaitForInstanceTypes(t *testing.T) {
+	p := &DefaultProvider{firstRefreshDone: make(chan struct{})}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	assert.ErrorContains(t, p.waitForInstanceTypes(ctx), "waiting for instance types")
+
+	p.muInstanceTypesInfo.Lock()
+	p.instanceTypesByName = map[string]*computepb.MachineType{"n2-standard-4": {Name: lo.ToPtr("n2-standard-4")}}
+	p.firstRefreshOnce.Do(func() { close(p.firstRefreshDone) })
+	p.muInstanceTypesInfo.Unlock()
+	assert.NoError(t, p.waitForInstanceTypes(context.Background()))
+}
+
+func newUnrefreshedProvider(t *testing.T, aggregatedList http.HandlerFunc) *DefaultProvider {
+	t.Helper()
+	srv := httptest.NewServer(aggregatedList)
+	t.Cleanup(srv.Close)
+	client, err := compute.NewMachineTypesRESTClient(context.Background(), option.WithEndpoint(srv.URL), option.WithoutAuthentication())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = client.Close() })
+
+	p := newTestProvider()
+	p.authOptions.ProjectID = "test"
+	p.machineTypesClient = client
+	p.kubeClient = &fakeKubeClient{}
+	p.instanceTypesByName = nil
+	p.instanceTypesOfferings = map[string]sets.Set[string]{}
+	p.firstRefreshDone = make(chan struct{})
+	return p
+}
+
+func listAsync(ctx context.Context, p *DefaultProvider) <-chan listResult {
+	listed := make(chan listResult, 1)
+	go func() {
+		its, err := p.List(ctx, &v1alpha1.GCENodeClass{})
+		listed <- listResult{its, err}
+	}()
+	return listed
+}
+
+type listResult struct {
+	instanceTypes []*cloudprovider.InstanceType
+	err           error
+}
+
+func TestListWaitsForFirstRefresh(t *testing.T) {
+	p := newUnrefreshedProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"items":{"zones/us-central1-a":{"machineTypes":[{"name":"n2-standard-4","zone":"us-central1-a","guestCpus":4,"memoryMb":16384}]}}}`)
+	})
+
+	ctx := options.ToContext(context.Background(), &options.Options{VMMemoryOverheadPercent: 0.07})
+	listed := listAsync(ctx, p)
+
+	select {
+	case <-listed:
+		t.Fatal("List returned before the first refresh")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	require.NoError(t, p.UpdateInstanceTypes(ctx))
+
+	select {
+	case res := <-listed:
+		require.NoError(t, res.err)
+		it, ok := lo.Find(res.instanceTypes, func(it *cloudprovider.InstanceType) bool { return it.Name == "n2-standard-4" })
+		require.True(t, ok, "List must return the refreshed machine type")
+		assert.NotEmpty(t, it.Offerings.Available(), "the refreshed machine type must carry its zonal offerings")
+	case <-time.After(5 * time.Second):
+		t.Fatal("List did not return after the first refresh")
+	}
+}
+
+func TestListFailsWhenFirstRefreshFails(t *testing.T) {
+	p := newUnrefreshedProvider(t, func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, `{"error":{"code":403,"message":"permission denied"}}`, http.StatusForbidden)
+	})
+
+	ctx := options.ToContext(context.Background(), &options.Options{VMMemoryOverheadPercent: 0.07})
+	listed := listAsync(ctx, p)
+
+	require.Error(t, p.UpdateInstanceTypes(ctx))
+
+	select {
+	case res := <-listed:
+		require.EqualError(t, res.err, "no instance types found")
+	case <-time.After(5 * time.Second):
+		t.Fatal("List hung after the first refresh failed")
+	}
 }

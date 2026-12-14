@@ -1,6 +1,6 @@
 module github.com/karpenter-gcp/karpenter-provider-gcp/hack/pdcsi-data
 
-go 1.27.4
+go 1.27.5
 
 require sigs.k8s.io/gcp-compute-persistent-disk-csi-driver v1.29.1
 

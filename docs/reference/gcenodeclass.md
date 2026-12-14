@@ -407,6 +407,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `hugepages` _[HugepagesConfig](#hugepagesconfig)_ | Hugepages configures the static hugepages that the node allocates at boot.<br />Mirrors GKE node pool linux_node_config.hugepages_config. |  | Optional: \{\} <br /> |
 | `swapConfig` _[SwapConfig](#swapconfig)_ | SwapConfig configures the swap file that the node creates at boot, before<br />the kubelet starts. Mirrors GKE node pool linux_node_config.swap_config. |  | Optional: \{\} <br /> |
+| `sysctls` _object (keys:string, values:[SysctlValue](#sysctlvalue))_ | Sysctls sets kernel parameters on the node. They replace the values of the<br />same parameters in the GKE node pool template and keep its other parameters.<br />Mirrors GKE node pool linux_node_config.sysctls, without GKE's list of<br />supported parameters. |  | MaxProperties: 64 <br />Optional: \{\} <br /> |
 
 
 #### LocalSSDMode
@@ -597,6 +598,20 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `disabled` _boolean_ | Disabled turns off the encryption of the swap file. |  | Optional: \{\} <br /> |
+
+
+#### SysctlValue
+
+_Underlying type:_ _string_
+
+SysctlValue is the value of a node kernel parameter: printable ASCII without commas or equals signs.
+
+_Validation:_
+- Pattern: `^[\x20-\x2b\x2d-\x3c\x3e-\x7e]+$`
+
+_Appears in:_
+- [LinuxNodeConfig](#linuxnodeconfig)
+
 
 
 #### VirtualNIC

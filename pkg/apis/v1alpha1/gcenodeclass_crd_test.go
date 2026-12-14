@@ -175,6 +175,14 @@ func TestGCENodeClassCRDRejectsReservedMetadataKeys(t *testing.T) {
 	require.NotContains(t, crdText, `'serial-port-logging-enable'`, "non-reserved metadata keys must remain freeform")
 }
 
+func TestGCENodeClassCRDRejectsTheNodeClaimOwnershipLabel(t *testing.T) {
+	for _, key := range []string{"karpenter.k8s.gcp/nodeclaim-uid", "karpenter-k8s-gcp-nodeclaim-uid"} {
+		requireRejected(t, map[string]any{"labels": map[string]any{key: "spoofed"}},
+			"restricted tag matching karpenter.k8s.gcp/nodeclaim-uid")
+	}
+	requireAdmitted(t, map[string]any{"labels": map[string]any{"team": "platform"}})
+}
+
 func TestGCENodeClassCRDSubnetRangeNamesMutuallyExclusive(t *testing.T) {
 	crd, err := os.ReadFile(crdPath())
 	require.NoError(t, err)
@@ -594,4 +602,20 @@ func TestGCENodeClassSwapConfigDeepCopyKeepsAutomaticSize(t *testing.T) {
 	require.Equal(t, int64(8), copied.BootDiskSwapRequestedGiB())
 	require.False(t, copied.BootDiskSwapEncrypted())
 	require.Nil(t, (&GCENodeClass{}).BootDiskSwapConfig())
+}
+
+func TestGCENodeClassCRDSysctls(t *testing.T) {
+	sysctlsSpec := func(sysctls map[string]any) map[string]any {
+		return map[string]any{"linuxNodeConfig": map[string]any{"sysctls": sysctls}}
+	}
+	requireAdmitted(t, sysctlsSpec(map[string]any{"net.ipv4.tcp_rmem": "1", "fs.aio-max-nr": "1"}))
+	for _, name := range []string{"1vm.swappiness", "vm.swappiness,net.core.somaxconn"} {
+		requireRejected(t, sysctlsSpec(map[string]any{name: "1"}), "sysctl names must start with a lowercase letter")
+	}
+
+	value := regexp.MustCompile(specSchema(t).Properties["linuxNodeConfig"].Properties["sysctls"].AdditionalProperties.Schema.Pattern)
+	require.True(t, value.MatchString("4096 87380 6291456"))
+	for _, rejected := range []string{"", "10,1", "10=1", "10\n", "10\x7f"} {
+		require.False(t, value.MatchString(rejected), "%q", rejected)
+	}
 }
