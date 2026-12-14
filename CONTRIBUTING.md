@@ -6,6 +6,37 @@ Read the [Code of Conduct](CODE_OF_CONDUCT.md). Use [GitHub Issues](https://gith
 
 Submit changes through a pull request using the PR template, and run the applicable checks in the Makefile before requesting review.
 
+## Tests
+
+### When and how tests run
+
+| What                                                                                              | How to run it                                     | When it runs                                                                                                                                                     |
+|---------------------------------------------------------------------------------------------------|---------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Unit tests for `./pkg/...`, with the race detector                                                | `make ut-test`                                    | In the required **Lint and tests** check, on every pull request and every push to `main`                                                                         |
+| Linters (`golangci-lint`), formatting, generated code, CRDs, charts, dead code, licenses and docs | `make verify`, then `make ci`                     | In the same check                                                                                                                                                |
+| Fuzz targets for untrusted-input parsers ([below](#fuzz-tests))                                   | `make fuzz`; its seeds also run in `make ut-test` | In the required **Fuzz** check, on every pull request                                                                                                            |
+| Dependency, vulnerability and static-analysis scans                                               | `make vulncheck` locally; the rest run only in CI | In the required checks of the **Security** workflow, listed in the [vulnerability management policy](docs/security/vulnerability-management.md#scope-and-checks) |
+| End-to-end tests against a real GKE cluster ([below](#end-to-end-tests))                          | `make e2e-tests`                                  | Not in CI. A maintainer runs them before each minor release, and for pull requests that change behavior that depends on real GKE or GCP                          |
+
+`make presubmit` runs the local checks together (`verify`, `ci`, `fuzz` and `vulncheck`); run the ones that apply to your change before you request review. The same commands run in CI, so a local pass predicts the result.
+
+A failing required check blocks merging. Open its job log for the failing test and assertion, or the linter finding, which CI also annotates on the pull request's diff. If a fuzz target fails, CI keeps the failing input as an artifact, as described under [Fuzz tests](#fuzz-tests). The required checks are listed in the branch rulesets and in the [vulnerability management policy](docs/security/vulnerability-management.md#scope-and-checks).
+
+If your change needs an end-to-end run, say so in the pull request and a maintainer will run it; you do not need a GCP project of your own.
+
+### Test policy
+
+A pull request that makes a **major change** must add or update automated tests for it in the same pull request. A change is major when it:
+
+- adds or changes behavior an operator can observe: a feature, a setting, a `GCENodeClass` or `NodePool` field and its defaults or validation, or how nodes are scheduled, provisioned, bootstrapped, repaired or disrupted;
+- fixes a bug: add a regression test that fails without the fix;
+- changes how certificate requests are approved, or other security-relevant behavior: test both the case that must be rejected and the valid one;
+- parses or verifies bytes that an untrusted party controls: add a fuzz target, as described under [Fuzz tests](#fuzz-tests).
+
+Test the observable contract, including failure paths and empty or `nil` cloud responses, rather than the implementation. Prefer unit tests; add or update an end-to-end spec in `test/suites` when the behavior crosses a real GKE, GCP or Kubernetes boundary that unit tests cannot cover.
+
+Documentation-only changes, regenerated code, dependency updates that do not change behavior, and refactors the existing tests already cover need no new tests. Say so in the pull request, or explain why a major change has no test, under *Special notes for your reviewer*. Reviewers and maintainers should not approve a major change without tests or such an explanation.
+
 ## Go dependency licenses
 
 Only add dependencies that satisfy the [CNCF third-party license policy](https://github.com/cncf/foundation/blob/main/policies-guidance/allowed-third-party-license-policy.md) or have an applicable [existing blanket license exception](https://github.com/cncf/foundation/tree/main/license-exceptions). Review all policy conditions, including separation/unmodified use and upstream maturity, and preserve required notices; an allowed license name alone is not sufficient.

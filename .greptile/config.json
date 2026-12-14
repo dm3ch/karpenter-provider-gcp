@@ -15,6 +15,12 @@
       "severity": "medium"
     },
     {
+      "id": "secrets-and-vex-sync",
+      "rule": "docs/security/secrets-management.md lists every secret and variable the workflows use, and docs/security/vulnerability-management.md with vex/*.openvex.json record how findings are suppressed and declared non-exploitable. Flag a PR that adds, removes or changes the use of a `secrets.*` or `vars.*` value other than GITHUB_TOKEN, or a GitHub environment, in `.github/workflows/**` without updating the inventory. Flag a PR that adds, changes or removes an `IgnoredVulns` entry in `hack/tools/osv-scanner.toml`, or another suppression of a third-party vulnerability, without the matching OpenVEX statement, or that adds, removes or weakens a required security check the policy lists. Do not flag changes to GITHUB_TOKEN permissions, action version bumps or unrelated workflow edits. When flagging, name the trigger and the page to update.",
+      "scope": [".github/workflows/**", "hack/tools/osv-scanner.toml", "vex/**", "docs/security/**"],
+      "severity": "medium"
+    },
+    {
       "id": "fuzz-untrusted-input",
       "rule": "Expect a native Go fuzz target `FuzzXxx(f *testing.F)` next to new or materially changed Go code that parses or verifies untrusted bytes where a bug is a vulnerability (CSR request, signatures and proofs, other requester-supplied data). Apply the criteria, exclusions and severities in the `Fuzz coverage for untrusted-input parsers and verifiers` section of .greptile/rules.md, which links proposals/0017-fuzzing.md. Do not request fuzzing of values already validated by client libraries or the API server, and do not ask for longer fuzzing campaigns.",
       "scope": [

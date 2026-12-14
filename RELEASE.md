@@ -47,7 +47,7 @@ All specs must pass before merging. Once green, get the PR reviewed and merged i
 
 ### 3. Create release branch and tag
 
-After the release PR is merged, fetch latest `main` and create the branch and tag. Take the commit from the merged release PR (`<N>`), because `main` can move past it if other PRs merge:
+No release is tagged while a blocking vulnerability finding is open, as the [vulnerability management policy](docs/security/vulnerability-management.md#before-a-release) requires. After the release PR is merged, fetch latest `main` and create the branch and tag. Take the commit from the merged release PR (`<N>`), because `main` can move past it if other PRs merge:
 
 ```bash
 git fetch origin
@@ -61,6 +61,14 @@ git merge-base --is-ancestor "$COMMIT" origin/main
 
 # Create and push the release branch (pattern: release-X.Y, never release-X.Y.Z)
 git push origin "$COMMIT:refs/heads/release-X.Y"
+
+# Run the Security workflow on the release branch, with current vulnerability data, and wait for it.
+# Do not tag unless it succeeds: fix or declare findings first (docs/security/vulnerability-management.md).
+gh workflow run security.yaml --repo karpenter-gcp/karpenter-provider-gcp --ref release-X.Y
+sleep 15
+RUN=$(gh run list --repo karpenter-gcp/karpenter-provider-gcp --workflow security.yaml \
+  --event workflow_dispatch --commit "$COMMIT" --limit 1 --json databaseId --jq '.[0].databaseId')
+gh run watch "$RUN" --repo karpenter-gcp/karpenter-provider-gcp --exit-status
 
 # Create a signed tag on the explicit SHA
 git tag -s vX.Y.0 "$COMMIT" -m "Release vX.Y.0"
@@ -197,6 +205,14 @@ Post a release announcement to **#karpenter-gcp** on [Kubernetes Slack](https://
    # Capture the exact commit SHA — never rely on HEAD when tagging
    COMMIT=$(git rev-parse origin/release-X.Y)
    echo "Tagging commit: $COMMIT"
+
+   # Run the Security workflow on the release branch, with current vulnerability data, and wait for it.
+   # Do not tag unless it succeeds: fix or declare findings first (docs/security/vulnerability-management.md).
+   gh workflow run security.yaml --repo karpenter-gcp/karpenter-provider-gcp --ref release-X.Y
+   sleep 15
+   RUN=$(gh run list --repo karpenter-gcp/karpenter-provider-gcp --workflow security.yaml \
+     --event workflow_dispatch --commit "$COMMIT" --limit 1 --json databaseId --jq '.[0].databaseId')
+   gh run watch "$RUN" --repo karpenter-gcp/karpenter-provider-gcp --exit-status
 
    # Create a signed tag on the explicit SHA
    git tag -s vX.Y.Z "$COMMIT" -m "Release vX.Y.Z"

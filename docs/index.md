@@ -55,6 +55,8 @@ Key capabilities:
 - [Architecture](architecture.md) — actors, controllers, main flows and trust boundaries
 - [Threat model](security/threat-model.md) — security assessment of the most likely and most impactful threats
 - [CSR approval](security/csr-approval.md) — how kubelet certificate requests are authorized
+- [Vulnerability management](security/vulnerability-management.md) — scanning, remediation thresholds, release gate and VEX
+- [Secrets management](security/secrets-management.md) — how project secrets are stored, used and rotated
 
 ## Reference
 
@@ -76,6 +78,7 @@ Key capabilities:
 
 - [Contributing](../CONTRIBUTING.md), [maintainers](../MAINTAINERS.md), and [Code of Conduct](../CODE_OF_CONDUCT.md)
 - [Governance](../GOVERNANCE.md)
+- [Support and supported versions](../SUPPORT.md)
 
 - [Slack](https://cloudpilotaicommunity.slack.com/archives/C093V65481H)
 - [Discord](https://discord.gg/WxFWc87QWr)

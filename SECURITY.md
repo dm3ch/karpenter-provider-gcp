@@ -31,3 +31,11 @@ The team's responsibilities are to:
 5. Review response ownership and access at least annually and on role changes.
 
 Do not use public issue escalation for an undisclosed vulnerability.
+
+## Supported versions
+
+Only the latest minor release line receives security fixes; a release stops receiving them when the next minor release is published. See [SUPPORT.md](SUPPORT.md#supported-releases).
+
+## Vulnerability management
+
+How the project scans its dependencies and code, the thresholds for fixing findings, and how non-exploitable findings are declared in a VEX document are in the [vulnerability management policy](docs/security/vulnerability-management.md). How the project protects and rotates its own secrets is in the [secrets management policy](docs/security/secrets-management.md).

@@ -1,0 +1,41 @@
+{
+  "@context": "https://openvex.dev/ns/v0.2.0",
+  "@id": "https://github.com/karpenter-gcp/karpenter-provider-gcp/blob/main/vex/karpenter-provider-gcp.openvex.json",
+  "author": "Karpenter GCP maintainers",
+  "role": "Project maintainers",
+  "timestamp": "2026-12-14T17:43:00Z",
+  "last_updated": "2026-12-14T17:43:00Z",
+  "version": 1,
+  "tooling": "Maintained by hand under docs/security/vulnerability-management.md; validated by hack/verify-vex.sh",
+  "statements": [
+    {
+      "vulnerability": {
+        "@id": "https://pkg.go.dev/vuln/GO-2026-6225",
+        "name": "GO-2026-6225",
+        "description": "Credential leakage to untrusted hosts in github.com/chrismellard/docker-credential-acr-env"
+      },
+      "timestamp": "2026-11-27T00:00:00Z",
+      "products": [
+        {
+          "@id": "pkg:oci/karpenter-provider-gcp?repository_url=ghcr.io/karpenter-gcp/karpenter-provider-gcp",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/chrismellard/docker-credential-acr-env@v0.0.0-20230304212654-82a0ddb27589"
+            }
+          ]
+        },
+        {
+          "@id": "pkg:github/karpenter-gcp/karpenter-provider-gcp",
+          "subcomponents": [
+            {
+              "@id": "pkg:golang/github.com/chrismellard/docker-credential-acr-env@v0.0.0-20230304212654-82a0ddb27589"
+            }
+          ]
+        }
+      ],
+      "status": "not_affected",
+      "justification": "component_not_present",
+      "impact_statement": "The module is a build-time dependency of the ko image builder, pinned in hack/tools/go.mod. It is not in the controller module's dependency graph, the released controller image or the Helm charts. It leaks a token only when ko pushes to a host that spoofs an *.azurecr.io name; the project publishes to GHCR, and CI runs ko with --push=false. No fixed version exists. The matching OSV-Scanner suppression in hack/tools/osv-scanner.toml expires on 2027-02-25."
+    }
+  ]
+}

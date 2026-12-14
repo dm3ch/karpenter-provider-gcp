@@ -46,6 +46,16 @@
       "scope": ["pkg/controllers/**", "pkg/providers/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/**"]
     },
     {
+      "path": "docs/security/secrets-management.md",
+      "description": "Inventory and rotation policy for project secrets; keep in sync with secrets used in workflows",
+      "scope": [".github/workflows/**"]
+    },
+    {
+      "path": "docs/security/vulnerability-management.md",
+      "description": "SCA and SAST thresholds, release gate, suppression rules and the VEX file; keep in sync with security checks and suppressions",
+      "scope": [".github/workflows/**", "hack/tools/osv-scanner.toml", "vex/**"]
+    },
+    {
       "path": "docs/security/threat-model.md",
       "description": "Security assessment of assets, assumptions, rated threats, mitigations and known gaps; keep in sync with trust-boundary changes",
       "scope": ["pkg/controllers/**", "pkg/providers/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/**"]

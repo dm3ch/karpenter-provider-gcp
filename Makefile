@@ -28,7 +28,7 @@ help: ## Display help
 	@awk 'BEGIN {FS = ":.*##"; printf "Usage:\n  make \033[36m<target>\033[0m\n"} /^[a-zA-Z_0-9-]+:.*?##/ { printf "  \033[36m%-15s\033[0m %s\n", $$1, $$2 } /^##@/ { printf "\n\033[1m%s\033[0m\n", substr($$0, 5) } ' $(MAKEFILE_LIST)
 
 presubmit: toolchain verify ci fuzz vulncheck ## Run all steps in the developer loop
-ci: license-check verify-codegen verify-deadcode chart-lint verify-crds ut-test docs-lint ## Steps run in CI (toolchain and lint handled by dedicated workflow steps)
+ci: license-check verify-codegen verify-deadcode verify-vex chart-lint verify-crds ut-test docs-lint ## Steps run in CI (toolchain and lint handled by dedicated workflow steps)
 
 toolchain: ## Install developer toolchain
 	cd hack/tools && go install tool
@@ -78,6 +78,9 @@ verify: ## Verify code. Includes linting, formatting, etc
 
 verify-deadcode: ## Check for dead code using whole-program analysis
 	@output=$$(deadcode -test ./... 2>&1); if [ -n "$$output" ]; then echo "$$output"; exit 1; fi
+
+verify-vex: ## Validate the OpenVEX documents under vex/ (needs jq)
+	hack/verify-vex.sh
 
 DOCS_FILES = $(shell find . -maxdepth 1 -type f -name "*.md") $(shell find docs proposals -name "*.md" ! -path "docs/reference/*" 2>/dev/null)
 
@@ -278,7 +281,7 @@ codegen: ## Auto generate files based on GCP APIs
 crds: ## Apply CRDs
 	kubectl apply -f charts/karpenter/crds/
 
-.PHONY: help presubmit ci run vulncheck license-check ut-test fuzz fuzz-targets require-project-id e2e-setup e2e-tests e2e-test e2e-teardown e2e-check-clean e2e-deploy e2e-clean-env coverage update update-pdcsi-compatibility update-pricing verify-codegen verify verify-crds verify-deadcode image apply delete toolchain tidy download docs-lint docs-fix
+.PHONY: help presubmit ci run vulncheck license-check ut-test fuzz fuzz-targets require-project-id e2e-setup e2e-tests e2e-test e2e-teardown e2e-check-clean e2e-deploy e2e-clean-env coverage update update-pdcsi-compatibility update-pricing verify-codegen verify verify-crds verify-deadcode verify-vex image apply delete toolchain tidy download docs-lint docs-fix
 
 define newline
 
