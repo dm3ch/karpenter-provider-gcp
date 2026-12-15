@@ -325,8 +325,12 @@ func applyShutdownKubeletDefaults(config *kubeletconfig.KubeletConfiguration, pr
 }
 
 func setProvisioningModelLabels(target *metadata.InstanceMetadata, provisioningModel string) {
-	target.SetKubeLabel(GKEProvisioningLabel, provisioningModel)
-	target.SetRegistrationNodeLabel(GKEProvisioningLabel, provisioningModel)
+	labels := v1alpha1.GKEProvisioningLabels(provisioningModel)
+	labels[LegacyGKEProvisioningLabel] = labels[v1alpha1.LabelGKEProvisioning]
+	for key, value := range labels {
+		target.SetKubeLabel(key, value)
+		target.SetRegistrationNodeLabel(key, value)
+	}
 }
 
 func applyNodeClassKubeletConfig(config *kubeletconfig.KubeletConfiguration, overlay *v1alpha1.KubeletConfiguration) {

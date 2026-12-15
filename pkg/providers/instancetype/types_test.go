@@ -1826,3 +1826,66 @@ func TestListFailsWhenFirstRefreshFails(t *testing.T) {
 		t.Fatal("List hung after the first refresh failed")
 	}
 }
+
+// Core admits a pod to a NodePool that does not define a label only when the
+// label is well known, then keeps the offerings compatible with the pod. Both
+// steps must hold for a selector on the GKE provisioning labels to choose the
+// capacity type that Karpenter launches.
+func TestOfferingsFollowGKEProvisioningLabelSelectors(t *testing.T) {
+	p := &DefaultProvider{}
+	offerings := cloudprovider.Offerings{
+		p.createOffering("us-central1-a", karpv1.CapacityTypeSpot, 0.05, true),
+		p.createOffering("us-central1-a", karpv1.CapacityTypeOnDemand, 0.2, true),
+	}
+	nodePool := scheduling.NewRequirements(
+		scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeSpot, karpv1.CapacityTypeOnDemand),
+	)
+
+	for name, tc := range map[string]struct {
+		selector *scheduling.Requirement
+		want     []string
+	}{
+		"gke-spot true": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKESpot, corev1.NodeSelectorOpIn, "true"),
+			want:     []string{karpv1.CapacityTypeSpot},
+		},
+		"gke-spot exists": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKESpot, corev1.NodeSelectorOpExists),
+			want:     []string{karpv1.CapacityTypeSpot},
+		},
+		"gke-spot does not exist": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKESpot, corev1.NodeSelectorOpDoesNotExist),
+			want:     []string{karpv1.CapacityTypeOnDemand},
+		},
+		"gke-spot not true": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKESpot, corev1.NodeSelectorOpNotIn, "true"),
+			want:     []string{karpv1.CapacityTypeOnDemand},
+		},
+		"gke-provisioning spot": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKEProvisioning, corev1.NodeSelectorOpIn, "spot"),
+			want:     []string{karpv1.CapacityTypeSpot},
+		},
+		"gke-provisioning standard": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKEProvisioning, corev1.NodeSelectorOpIn, "standard"),
+			want:     []string{karpv1.CapacityTypeOnDemand},
+		},
+		"gke-provisioning not spot": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKEProvisioning, corev1.NodeSelectorOpNotIn, "spot"),
+			want:     []string{karpv1.CapacityTypeOnDemand},
+		},
+		"gke-provisioning with a value GKE does not use": {
+			selector: scheduling.NewRequirement(v1alpha1.LabelGKEProvisioning, corev1.NodeSelectorOpIn, "on-demand"),
+			want:     []string{},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pod := scheduling.NewRequirements(tc.selector)
+			require.NoError(t, nodePool.Compatible(pod, scheduling.AllowUndefinedWellKnownLabels))
+
+			nodeClaim := scheduling.NewRequirements(nodePool.Values()...)
+			nodeClaim.Add(pod.Values()...)
+			got := lo.Map(offerings.Compatible(nodeClaim), func(o *cloudprovider.Offering, _ int) string { return o.CapacityType() })
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}

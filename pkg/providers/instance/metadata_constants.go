@@ -17,9 +17,12 @@ limitations under the License.
 package instance
 
 const (
-	MaxPodsLabel         = "max-pods"
-	MaxPodsPerNodeLabel  = "max-pods-per-node"
-	GKEProvisioningLabel = "gke-provisioning"
+	MaxPodsLabel        = "max-pods"
+	MaxPodsPerNodeLabel = "max-pods-per-node"
+	// LegacyGKEProvisioningLabel is not a GKE label. Earlier releases set it in
+	// place of v1alpha1.LabelGKEProvisioning; it is kept for workloads that select
+	// on it. Karpenter does not use it for scheduling.
+	LegacyGKEProvisioningLabel = "gke-provisioning"
 
 	defaultPodSubnetLabel = "cloud.google.com/gke-np-default-subnet"
 	defaultPodRangeLabel  = "cloud.google.com/gke-np-default-pod-range"

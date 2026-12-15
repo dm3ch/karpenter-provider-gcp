@@ -704,8 +704,10 @@ func TestSetupInstanceMetadata_RebuildsLabelsAndTaintsFromTarget(t *testing.T) {
 	require.NotContains(t, kubeEnv, v1alpha1.LabelGKEReadinessKubeProxyReady)
 	require.Contains(t, kubeLabels, karpv1.NodeRegisteredLabelKey+"=true")
 	require.NotContains(t, kubeEnv, karpv1.NodeRegisteredLabelKey+"=true")
-	require.Contains(t, kubeLabels, "gke-provisioning=standard")
-	require.Contains(t, kubeEnv, "gke-provisioning=standard")
+	require.Contains(t, kubeLabels, "cloud.google.com/gke-provisioning=standard")
+	require.Contains(t, kubeEnv, "cloud.google.com/gke-provisioning=standard")
+	require.NotContains(t, kubeLabels, "cloud.google.com/gke-spot")
+	require.NotContains(t, kubeEnv, "cloud.google.com/gke-spot")
 	require.Contains(t, kubeEnv, "ZONE: europe-west4-c")
 	require.NotContains(t, kubeEnv, "ZONE: europe-west4-a")
 	require.Contains(t, kubeEnv, "karpenter.sh/unregistered=true:NoExecute")
@@ -2180,14 +2182,12 @@ func useFakeCreateDependencies(p *DefaultProvider, zones ...string) *cache.Cache
 
 func spotAndOnDemandIT(name string, spotPrice, onDemandPrice float64) *cloudprovider.InstanceType {
 	offering := func(capacityType string, price float64) *cloudprovider.Offering {
-		return &cloudprovider.Offering{
-			Available: true,
-			Price:     price,
-			Requirements: scheduling.NewRequirements(
-				scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, capacityType),
-				scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-a"),
-			),
-		}
+		requirements := scheduling.NewRequirements(
+			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, capacityType),
+			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-a"),
+		)
+		requirements.Add(instancetype.GKEProvisioningRequirements(capacityType)...)
+		return &cloudprovider.Offering{Available: true, Price: price, Requirements: requirements}
 	}
 	it := makeNonGPUIT()
 	it.Name = name
@@ -2259,6 +2259,66 @@ func TestCreate_SpotOnlyNodeClaimDoesNotFallBackToOnDemand(t *testing.T) {
 
 	require.True(t, cloudprovider.IsInsufficientCapacityError(err))
 	require.Equal(t, []string{"n2-standard-4/spot"}, inserts())
+}
+
+// A NodeClaim that allows both capacity types can still carry a selector on the
+// GKE provisioning labels. The launched capacity type must give the node labels
+// that satisfy it, or the pod that caused the launch cannot use the node.
+func TestCreate_GKEProvisioningLabelSelectorsChooseCapacityType(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		selector    karpv1.NodeSelectorRequirementWithMinValues
+		insertError func(string, string) string
+		wantInserts []string
+		wantErr     bool
+	}{
+		"gke-spot true launches spot": {
+			selector:    karpv1.NodeSelectorRequirementWithMinValues{Key: v1alpha1.LabelGKESpot, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}},
+			wantInserts: []string{"n2-standard-4/spot"},
+		},
+		"gke-spot true does not fall back to on-demand": {
+			selector:    karpv1.NodeSelectorRequirementWithMinValues{Key: v1alpha1.LabelGKESpot, Operator: corev1.NodeSelectorOpIn, Values: []string{"true"}},
+			insertError: spotStockout(""),
+			wantInserts: []string{"n2-standard-4/spot"},
+			wantErr:     true,
+		},
+		"gke-provisioning spot launches spot": {
+			selector:    karpv1.NodeSelectorRequirementWithMinValues{Key: v1alpha1.LabelGKEProvisioning, Operator: corev1.NodeSelectorOpIn, Values: []string{"spot"}},
+			wantInserts: []string{"n2-standard-4/spot"},
+		},
+		"gke-provisioning standard launches on-demand": {
+			selector:    karpv1.NodeSelectorRequirementWithMinValues{Key: v1alpha1.LabelGKEProvisioning, Operator: corev1.NodeSelectorOpIn, Values: []string{"standard"}},
+			wantInserts: []string{"n2-standard-4/on-demand"},
+		},
+		"gke-spot absent launches on-demand": {
+			selector:    karpv1.NodeSelectorRequirementWithMinValues{Key: v1alpha1.LabelGKESpot, Operator: corev1.NodeSelectorOpDoesNotExist},
+			wantInserts: []string{"n2-standard-4/on-demand"},
+		},
+		"gke-provisioning not spot launches on-demand": {
+			selector:    karpv1.NodeSelectorRequirementWithMinValues{Key: v1alpha1.LabelGKEProvisioning, Operator: corev1.NodeSelectorOpNotIn, Values: []string{"spot"}},
+			wantInserts: []string{"n2-standard-4/on-demand"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			insertError := tc.insertError
+			if insertError == nil {
+				insertError = func(string, string) string { return "" }
+			}
+			p, _, inserts := newFakeCreateProvider(t, insertError)
+			nodeClaim := spotOrOnDemandNodeClaim()
+			nodeClaim.Name = "selector"
+			nodeClaim.Spec.Requirements = append(nodeClaim.Spec.Requirements, tc.selector)
+
+			// Spot is cheaper, so only the selector can make on-demand the choice.
+			_, err := p.Create(context.Background(), imagesReadyNodeClass(), nodeClaim, []*cloudprovider.InstanceType{spotAndOnDemandIT("n2-standard-4", 0.05, 0.2)})
+
+			require.Equal(t, tc.wantErr, err != nil, "%v", err)
+			require.Equal(t, tc.wantInserts, inserts())
+		})
+	}
 }
 
 func TestCreate_DoesNotFallBackWhenASpotFailureIsNotCapacity(t *testing.T) {

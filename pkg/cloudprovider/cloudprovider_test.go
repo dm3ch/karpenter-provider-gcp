@@ -65,6 +65,20 @@ func TestInstanceToNodeClaimPropagatesBareMetalLabel(t *testing.T) {
 	}
 }
 
+// Core matches pending pods against a launched NodeClaim by its labels until the
+// Node registers, so a pod that selects a GKE provisioning label must find it there.
+func TestInstanceToNodeClaim_SetsGKEProvisioningLabels(t *testing.T) {
+	t.Parallel()
+
+	spot := (&CloudProvider{}).instanceToNodeClaim(&instance.Instance{CapacityType: karpv1.CapacityTypeSpot}, nil)
+	require.Equal(t, "spot", spot.Labels[v1alpha1.LabelGKEProvisioning])
+	require.Equal(t, "true", spot.Labels[v1alpha1.LabelGKESpot])
+
+	onDemand := (&CloudProvider{}).instanceToNodeClaim(&instance.Instance{CapacityType: karpv1.CapacityTypeOnDemand}, nil)
+	require.Equal(t, "standard", onDemand.Labels[v1alpha1.LabelGKEProvisioning])
+	require.NotContains(t, onDemand.Labels, v1alpha1.LabelGKESpot)
+}
+
 func TestInstanceToNodeClaim_PropagatesClusterLocationLabel(t *testing.T) {
 	t.Parallel()
 

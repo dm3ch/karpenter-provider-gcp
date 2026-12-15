@@ -359,15 +359,30 @@ func (p *DefaultProvider) createOfferings(_ context.Context, mt *computepb.Machi
 }
 
 func (p *DefaultProvider) createOffering(zone, capacityType string, price float64, available bool) *cloudprovider.Offering {
+	requirements := scheduling.NewRequirements(
+		scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, capacityType),
+		scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, zone),
+		scheduling.NewRequirement(v1alpha1.LabelTopologyZoneID, corev1.NodeSelectorOpIn, zone),
+	)
+	requirements.Add(GKEProvisioningRequirements(capacityType)...)
 	return &cloudprovider.Offering{
-		Requirements: scheduling.NewRequirements(
-			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, capacityType),
-			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, zone),
-			scheduling.NewRequirement(v1alpha1.LabelTopologyZoneID, corev1.NodeSelectorOpIn, zone),
-		),
-		Price:     price,
-		Available: available,
+		Requirements: requirements,
+		Price:        price,
+		Available:    available,
 	}
+}
+
+// GKEProvisioningRequirements returns the offering requirements for the GKE
+// provisioning labels a node of capacityType carries, so that a selector on those
+// labels chooses the capacity type. An on-demand offering states that
+// LabelGKESpot does not exist: a selector for its absence must not match Spot.
+func GKEProvisioningRequirements(capacityType string) []*scheduling.Requirement {
+	labels := v1alpha1.GKEProvisioningLabels(capacityType)
+	requirements := scheduling.NewLabelRequirements(labels).Values()
+	if _, ok := labels[v1alpha1.LabelGKESpot]; !ok {
+		requirements = append(requirements, scheduling.NewRequirement(v1alpha1.LabelGKESpot, corev1.NodeSelectorOpDoesNotExist))
+	}
+	return requirements
 }
 
 // buildInstanceTypeOfferings maps each machine type name to the zones it is offered in.

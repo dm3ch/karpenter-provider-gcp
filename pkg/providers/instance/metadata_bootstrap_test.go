@@ -904,3 +904,51 @@ func TestBuildInstance_ShutdownGracePeriod(t *testing.T) {
 		})
 	}
 }
+
+// GKE documents cloud.google.com/gke-provisioning and cloud.google.com/gke-spot
+// as the labels workloads select Spot nodes with, so a node must carry them both
+// from kube-labels and from the kubelet's own registration.
+func TestSetProvisioningModelLabels(t *testing.T) {
+	for name, tc := range map[string]struct {
+		provisioningModel string
+		want              map[string]string
+		absent            []string
+	}{
+		"spot": {
+			provisioningModel: karpv1.CapacityTypeSpot,
+			want: map[string]string{
+				"cloud.google.com/gke-provisioning": "spot",
+				"cloud.google.com/gke-spot":         "true",
+				"gke-provisioning":                  "spot",
+			},
+		},
+		"standard": {
+			provisioningModel: "standard",
+			want: map[string]string{
+				"cloud.google.com/gke-provisioning": "standard",
+				"gke-provisioning":                  "standard",
+			},
+			absent: []string{"cloud.google.com/gke-spot"},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			target := metadata.NewInstanceMetadata()
+
+			setProvisioningModelLabels(target, tc.provisioningModel)
+
+			rendered, err := target.ToComputeMetadata()
+			require.NoError(t, err)
+			for source, labels := range map[string]map[string]string{
+				"kube-labels":   parseLabelString(metadataValue(rendered, metadata.KubeLabelsKey)),
+				"--node-labels": nodeLabelsFromKubeEnv(metadataValue(rendered, metadata.KubeEnvKey)),
+			} {
+				for key, value := range tc.want {
+					require.Equal(t, value, labels[key], "%s: %s", source, key)
+				}
+				for _, key := range tc.absent {
+					require.NotContains(t, labels, key, source)
+				}
+			}
+		})
+	}
+}

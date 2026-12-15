@@ -4,6 +4,16 @@
 
 ## Unreleased
 
+### New nodes carry the GKE provisioning and Spot labels
+
+New nodes get `cloud.google.com/gke-provisioning` (`spot` or `standard`), and Spot nodes get `cloud.google.com/gke-spot=true`, as GKE node pool nodes do. Both are now well-known labels: a pod or NodePool that selects one of them selects the capacity type. The label `gke-provisioning` without the prefix stays. Existing nodes do not get the labels until they are replaced. If no NodePool sets these labels, existing nodes are not changed, replaced or marked as drifted. See [GKE Spot labels](docs/examples/advanced.md#gke-spot-labels).
+
+Check these things before upgrading:
+
+- **NodePools that set one of these labels** in `spec.template.metadata.labels` or in `requirements`: the label now limits the pool to the matching capacity type. An existing NodeClaim whose label does not agree with its capacity type, for example an on-demand NodeClaim with `cloud.google.com/gke-spot: "true"`, is marked as drifted (`InstanceTypeNotFound`). With a value that GKE does not use, the pool launches nothing. Remove the label or make it agree with the capacity type before you upgrade. A change to template labels also marks the pool's NodeClaims as drifted.
+- **Pods that select one of these labels**: a NodePool that does not define the labels no longer rejects such a pod. Karpenter launches a node of the matching capacity type for it.
+- **Pods that exclude Spot through these labels**: `DoesNotExist` and `NotIn` still match Spot nodes from the earlier release, which have no labels. In a NodePool that allows both capacity types, such pods also prevent replacement of their on-demand node with a cheaper one. Use `karpenter.sh/capacity-type: on-demand` for these pods.
+
 ### Launched VMs are recorded by numeric ID and NodeClaim UID
 
 New VMs carry a `karpenter-k8s-gcp-nodeclaim-uid` label with the NodeClaim UID, and the claim records the VM's numeric Compute Engine ID in `karpenter.k8s.gcp/instance-numeric-id`, so a VM recreated under the same name can be told apart from the one Karpenter launched. A same-named VM that belongs to another NodeClaim is no longer adopted. A NodeClaim still mid-launch when you upgrade can find a VM from the earlier release, which has no label, and does not adopt it: its create reports `InstanceIncarnationUnknown` as an insufficient-capacity error, Karpenter deletes the claim at once, and a new claim launches a new VM; see [troubleshooting](docs/troubleshooting.md#nodeclaim-is-replaced-at-launch-with-instanceincarnationunknown). Nodes launched by an earlier release are not changed or replaced, but until they are replaced they carry no VM ID and cannot use the attested enrollment added later in this stack.

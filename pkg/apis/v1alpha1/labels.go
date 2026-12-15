@@ -53,6 +53,8 @@ func init() {
 		LabelGKEReadinessNetdReady,
 		LabelGKEReadinessNodeLocalDNSReady,
 		LabelGKEAccelerator,
+		LabelGKEProvisioning,
+		LabelGKESpot,
 		LabelGKECPUScalingLevel,
 		LabelGKEGPUSharingStrategy,
 		LabelGKEMaxSharedClientsPerGPU,
@@ -136,6 +138,11 @@ var (
 	// GKEInheritedLabelKeys adds the source pool's image streaming labels to GKEReadinessLabelKeys.
 	GKEInheritedLabelKeys = slices.Concat(GKEReadinessLabelKeys, []string{LabelGKEGCFS, LabelGKEImageStreaming})
 
+	// LabelGKEProvisioning and LabelGKESpot are the labels GKE documents for
+	// selecting Spot nodes. See GKEProvisioningLabels for their values.
+	LabelGKEProvisioning = "cloud.google.com/gke-provisioning"
+	LabelGKESpot         = "cloud.google.com/gke-spot"
+
 	// LabelGKEAccelerator is the GPU accelerator type label required by the NVIDIA device plugin
 	// DaemonSet's nodeAffinity. GKE injects it on native GPU node pools; Karpenter must inject
 	// it via kube-labels so the device plugin schedules onto provisioned GPU nodes.
@@ -194,3 +201,12 @@ var (
 	TagNodeClaim = coreapis.Group + "/nodeclaim"
 	TagName      = "Name"
 )
+
+// GKEProvisioningLabels returns the provisioning labels GKE sets on a node of the
+// given Karpenter capacity type. GKE sets LabelGKESpot on Spot nodes only.
+func GKEProvisioningLabels(capacityType string) map[string]string {
+	if capacityType == karpv1.CapacityTypeSpot {
+		return map[string]string{LabelGKEProvisioning: "spot", LabelGKESpot: "true"}
+	}
+	return map[string]string{LabelGKEProvisioning: "standard"}
+}

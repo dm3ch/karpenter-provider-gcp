@@ -646,6 +646,43 @@ No configuration changes are required when upgrading. This label does not change
 
 The following caveats apply only when adopting the new label on an existing pool. Existing Nodes and NodeClaims do not receive this label automatically. `In ["false"]` rejects unlabeled legacy nodes, including VMs. Adding it to a NodePool marks those NodeClaims as drifted, subject to disruption controls. Pods that explicitly select this label cannot use unlabeled existing Nodes. Karpenter may provision a new matching node even when those existing Nodes have spare capacity.
 
+### GKE Spot labels
+
+Karpenter nodes carry the labels that GKE sets on node pool nodes for the provisioning model:
+
+| Label                               | Value                                     |
+|-------------------------------------|-------------------------------------------|
+| `cloud.google.com/gke-provisioning` | `spot` or `standard`                      |
+| `cloud.google.com/gke-spot`         | `"true"` on Spot nodes, otherwise not set |
+
+Both are well-known labels that follow `karpenter.sh/capacity-type`. A pod or a NodePool that selects one of them selects the capacity type that Karpenter launches:
+
+```yaml
+spec:
+  nodeSelector:
+    cloud.google.com/gke-spot: "true"
+```
+
+A selector limits the capacity types of the NodePool; it does not add one. A pod that selects Spot does not schedule on a NodePool that allows only `on-demand`.
+
+To keep a pod off Spot nodes, select `karpenter.sh/capacity-type: on-demand`. The GKE labels have two limits for this use:
+
+- In a NodePool that allows both capacity types, Karpenter cannot replace an on-demand node with a cheaper on-demand node when its pods select on-demand through a GKE label (`cloud.google.com/gke-provisioning: standard`, or `cloud.google.com/gke-spot` with `DoesNotExist` or `NotIn`). Karpenter core restricts such a replacement to Spot, so the replacement NodeClaim fails to launch and the attempt repeats. Removal of empty or surplus nodes is not affected.
+- `DoesNotExist` and `NotIn` also match Spot nodes launched by an earlier release, which do not have the labels.
+
+A NodeOverlay must select the capacity type with `karpenter.sh/capacity-type`. An overlay that selects one of the GKE labels with `In` or `Exists` matches no instance type.
+
+Nodes also keep the label `gke-provisioning` without the prefix, which earlier releases set. It is not a GKE label, and Karpenter does not use it for scheduling. Prefer the prefixed one.
+
+#### Adopting the labels on existing nodes
+
+Existing Nodes and NodeClaims do not receive these labels automatically. If no NodePool sets these labels, no configuration changes are required when upgrading and the change does not cause drift.
+
+- Pods that select one of these labels with `In` or `Exists` cannot use unlabeled existing Nodes. Karpenter may provision a new matching node even when those Nodes have spare capacity.
+- A NodePool requirement on one of these labels with `In` or `Exists` marks unlabeled NodeClaims as drifted, subject to disruption controls. A requirement with `NotIn` or `DoesNotExist` does not, so it leaves unlabeled Spot nodes in place.
+- A value in a NodePool's `spec.template.metadata.labels` is a constraint: `cloud.google.com/gke-spot: "true"` limits the pool to Spot. With a value that no capacity type has, for example `cloud.google.com/gke-provisioning: on-demand`, the pool launches nothing.
+- If a NodePool already sets one of these labels, its NodeClaims carry that label. A NodeClaim whose label does not agree with its capacity type, for example an on-demand NodeClaim with `cloud.google.com/gke-spot: "true"`, is marked as drifted (`InstanceTypeNotFound`) after the upgrade.
+
 ### Machine-family selection
 
 For example, use `nodeAffinity` when a workload can run on any of several machine families:
