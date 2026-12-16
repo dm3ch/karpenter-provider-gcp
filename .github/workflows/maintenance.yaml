@@ -104,7 +104,7 @@ jobs:
         with:
           ref: main
           persist-credentials: false
-      - uses: updatecli/updatecli-action@v3.11.0
+      - uses: updatecli/updatecli-action@v3.13.0
       - name: Validate updater manifest
         run: updatecli manifest validate --strict --config .github/updatecli.yaml
       - name: Refresh compiler patch and base index
