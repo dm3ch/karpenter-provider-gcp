@@ -27,6 +27,8 @@ jobs:
     name: Prow commands and labels
     # These events have no Actions secrets; human comments still handle commands.
     if: >-
+      (github.repository == 'karpenter-gcp/karpenter-provider-gcp' ||
+       contains(fromJSON('["pull_request_target", "issue_comment", "pull_request_review"]'), github.event_name)) &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'status' || github.event.state == 'success') &&
       (github.event_name != 'pull_request_review' ||

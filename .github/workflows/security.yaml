@@ -45,6 +45,7 @@ jobs:
 
   actions-lock:
     name: Actions lockfile
+    if: github.repository == 'karpenter-gcp/karpenter-provider-gcp' || contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -62,10 +63,12 @@ jobs:
     name: CodeQL (${{ matrix.language == 'go' && 'Go' || 'GitHub Actions' }})
     # Release backports must emit the same required CodeQL checks as main PRs.
     if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+        github.repository == 'karpenter-gcp/karpenter-provider-gcp') ||
       (github.event_name == 'pull_request' &&
         (github.base_ref == 'main' || startsWith(github.base_ref, 'release-'))) ||
-      github.event_name == 'schedule'
+      (github.event_name == 'schedule' &&
+        github.repository == 'karpenter-gcp/karpenter-provider-gcp')
     runs-on: ubuntu-latest
     permissions:
       security-events: write # Upload CodeQL results to code scanning.
@@ -160,6 +163,7 @@ jobs:
 
   govulncheck:
     name: govulncheck (Go)
+    if: github.repository == 'karpenter-gcp/karpenter-provider-gcp' || contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -202,6 +206,7 @@ jobs:
 
   osv-scan:
     name: OSV (hack/ Go modules)
+    if: github.repository == 'karpenter-gcp/karpenter-provider-gcp' || contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
     # govulncheck covers the shipped root module and never sees the hack/ tool
     # modules, but OpenSSF Scorecard flags any vulnerable version in them.
     # The reusable workflow scans, fails on findings and, outside pull requests,
@@ -222,6 +227,7 @@ jobs:
 
   container-image:
     name: Grype (linux/${{ matrix.arch }})
+    if: github.repository == 'karpenter-gcp/karpenter-provider-gcp' || contains(fromJSON('["pull_request", "workflow_dispatch"]'), github.event_name)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:

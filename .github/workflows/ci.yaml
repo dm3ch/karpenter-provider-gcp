@@ -16,6 +16,8 @@ concurrency:
 jobs:
   presubmit:
     name: Lint and tests
+    # Forks run pull request checks only, not pushes to their default branch.
+    if: github.repository == 'karpenter-gcp/karpenter-provider-gcp' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
