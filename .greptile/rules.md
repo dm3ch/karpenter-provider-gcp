@@ -76,3 +76,18 @@ Also flag a change that contradicts a page, such as removing a mitigation the th
 A good entry names the change and its trigger, who is affected, what to check or do before upgrading, whether existing nodes change, and says explicitly when no action is required. Keep it short and link to docs rather than repeating them. Look at existing `## Unreleased` entries as the pattern.
 
 Flag a PR that makes such a change without an entry, ticks the `MIGRATION.md` checkbox without one, or adds an entry that only restates the PR or omits the affected group and the action. Name the observable change that needs the entry. Do not flag refactors, tests, docs-only changes, generated code, or bug fixes whose only effect is that documented behavior now works, and do not require an entry for changes already covered by one in the PR. Missing entries are medium severity; an entry that omits required operator action is also medium.
+
+## Greptile rule hygiene
+
+Rule text has one home: this file. In [`config.json`](config.json) a rule keeps only its `id`, `scope`, `severity` and a one or two sentence summary that points to the section here. [`files.json`](files.json) lists reference files with a short description. [`PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) states checklist items without repeating rule criteria.
+
+When a PR changes any of these files, flag:
+
+- triggers, criteria, exclusions or severities written in more than one of them, rather than in a section here with a pointer to it;
+- rule text in `files.json` or the PR template, or a `config.json` rule that restates a section instead of pointing to it;
+- a pointer to a section, file or rule that does not exist or was renamed;
+- a rule that contradicts the document it protects or another rule, such as one requiring notes that the target file's introduction says it does not contain;
+- a `scope` that omits paths the rule is about, or a severity that differs between the section and `config.json`.
+
+Name the duplicated or conflicting statements and say which copy should stay. Do not ask to reword rules, and do not report duplication that the PR does not touch; existing overlap is cleaned up on its own.
+
