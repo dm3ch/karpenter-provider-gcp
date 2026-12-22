@@ -1,6 +1,6 @@
 # Migration Guide
 
-> For a full list of changes per release, see [GitHub Releases](https://github.com/karpenter-gcp/karpenter-provider-gcp/releases). This file documents only breaking changes and steps required when upgrading.
+> For a full list of changes per release, see [GitHub Releases](https://github.com/karpenter-gcp/karpenter-provider-gcp/releases). This file documents changes an operator can observe after upgrading and the steps required, if any; it does not repeat the release notes.
 
 ## Unreleased
 
