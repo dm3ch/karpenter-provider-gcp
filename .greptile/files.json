@@ -49,6 +49,11 @@
       "path": "docs/security/threat-model.md",
       "description": "Security assessment of assets, assumptions, rated threats, mitigations and known gaps; keep in sync with trust-boundary changes",
       "scope": ["pkg/controllers/**", "pkg/providers/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/**"]
+    },
+    {
+      "path": "MIGRATION.md",
+      "description": "Operator-facing upgrade notes; pattern for compact entries under Unreleased: change, who is affected, what to check, whether action is required",
+      "scope": ["pkg/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/release.yaml"]
     }
   ]
 }

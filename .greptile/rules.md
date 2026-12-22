@@ -62,3 +62,33 @@ Flag a PR that adds, removes or materially changes any of the following without 
 - the release, signing or provenance pipeline.
 
 Also flag a change that contradicts a page, such as removing a mitigation the threat model relies on, or adding a permission it assumes is absent. Name the trigger and the section to update. Do not flag refactors, bug fixes, new fields, tests or docs that leave these boundaries unchanged, and do not require detail the pages deliberately leave to the code, such as refresh intervals, tool inventories or full controller lists.
+
+## MIGRATION.md entry for upgrade-visible behavior changes
+
+[`MIGRATION.md`](../MIGRATION.md) tells operators what to check before upgrading. Expect a compact entry under `## Unreleased` in the same PR when a change alters what an operator can observe or must do after upgrading, even if no API field, chart value or flag changes:
+
+- instance types, zones or offerings that are no longer offered, or are offered differently, and NodePools that can end up with none;
+- changed defaults, reservations, labels, taints, tags, metadata or bootstrap output on new nodes;
+- NodeClaims or nodes that now drift, are replaced, are not adopted or are no longer approved;
+- new or changed IAM permissions, chart RBAC, settings, environment variables or feature gates;
+- changed retry, caching, availability or error semantics that alter provisioning outcomes;
+- changed image repositories, chart registries or release artifact names or locations that operators install from.
+
+A good entry names the change and its trigger, who is affected, what to check or do before upgrading, whether existing nodes change, and says explicitly when no action is required. Keep it short and link to docs rather than repeating them. Look at existing `## Unreleased` entries as the pattern.
+
+Flag a PR that makes such a change without an entry, ticks the `MIGRATION.md` checkbox without one, or adds an entry that only restates the PR or omits the affected group and the action. Name the observable change that needs the entry. Do not flag refactors, tests, docs-only changes, generated code, or bug fixes whose only effect is that documented behavior now works, and do not require an entry for changes already covered by one in the PR. Missing entries are medium severity; an entry that omits required operator action is also medium.
+
+## Greptile rule hygiene
+
+Rule text has one home: this file. In [`config.json`](config.json) a rule keeps only its `id`, `scope`, `severity` and a one or two sentence summary that points to the section here. [`files.json`](files.json) lists reference files with a short description. [`PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md) states checklist items without repeating rule criteria.
+
+When a PR changes any of these files, flag:
+
+- triggers, criteria, exclusions or severities written in more than one of them, rather than in a section here with a pointer to it;
+- rule text in `files.json` or the PR template, or a `config.json` rule that restates a section instead of pointing to it;
+- a pointer to a section, file or rule that does not exist or was renamed;
+- a rule that contradicts the document it protects or another rule, such as one requiring notes that the target file's introduction says it does not contain;
+- a `scope` that omits paths the rule is about, or a severity that differs between the section and `config.json`.
+
+Name the duplicated or conflicting statements and say which copy should stay. Do not ask to reword rules, and do not report duplication that the PR does not touch; existing overlap is cleaned up on its own.
+

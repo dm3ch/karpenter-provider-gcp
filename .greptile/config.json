@@ -53,6 +53,18 @@
       "severity": "high"
     },
     {
+      "id": "migration-upgrade-visible-changes",
+      "rule": "A change that alters what an operator can observe or must do after upgrading needs a compact MIGRATION.md entry under `## Unreleased` in the same PR. Apply the section `MIGRATION.md entry for upgrade-visible behavior changes` of .greptile/rules.md.",
+      "scope": ["cmd/**", "pkg/**", "charts/**", "deploy/**", ".github/workflows/release.yaml"],
+      "severity": "medium"
+    },
+    {
+      "id": "greptile-rule-hygiene",
+      "rule": "Rule text has one home, .greptile/rules.md; config.json rules keep only id, scope, severity and a short summary pointing to their section. Apply the checks in the `Greptile rule hygiene` section of .greptile/rules.md and name the duplicated or conflicting statements.",
+      "scope": [".greptile/**", ".github/PULL_REQUEST_TEMPLATE.md"],
+      "severity": "medium"
+    },
+    {
       "id": "e2e-coverage-opportunity",
       "rule": "When a change adds or materially changes user-visible behavior that depends on real GKE, GCP, or Kubernetes integration, assess whether an end-to-end test would cover risk that unit tests cannot. Only flag practical, high-value scenarios that fit the existing test/suites infrastructure, such as provisioning, node registration or configuration, lifecycle, drift, consolidation, repair, networking, storage, or GPU behavior. Do not request end-to-end coverage for refactors, generated or documentation-only changes, or behavior already well covered below cloud and process boundaries. Explain the uncovered integration risk and suggest a compact test outline with the existing or proposed suite, setup, action, key observable assertions, and cleanup; avoid implementation-level detail.",
       "scope": ["cmd/**", "pkg/**", "charts/**", "deploy/**", "hack/**"],
