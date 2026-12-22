@@ -49,4 +49,4 @@ Subsequent upgrades use the two-step procedure above.
 
 ## Version-specific migration notes
 
-See [MIGRATION.md](../../MIGRATION.md) for migration notes that require manual steps.
+Before upgrading, read the [MIGRATION.md](../../MIGRATION.md) section for each release newer than the one you run. Each section covers changes you can observe after upgrading, including those that need no action, and any steps they require.
