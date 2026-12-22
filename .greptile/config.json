@@ -54,8 +54,8 @@
     },
     {
       "id": "migration-upgrade-visible-changes",
-      "rule": "A change that alters what an operator can observe or must do after upgrading needs a compact MIGRATION.md entry under `## Unreleased` in the same PR, even without an API, chart value or flag change. Apply the triggers, exclusions, entry shape and severities in the `MIGRATION.md entry for upgrade-visible behavior changes` section of .greptile/rules.md. Name the observable change when flagging a missing or incomplete entry.",
-      "scope": ["cmd/**", "pkg/**", "charts/**", "deploy/**"],
+      "rule": "A change that alters what an operator can observe or must do after upgrading needs a compact MIGRATION.md entry under `## Unreleased` in the same PR. Apply the section `MIGRATION.md entry for upgrade-visible behavior changes` of .greptile/rules.md.",
+      "scope": ["cmd/**", "pkg/**", "charts/**", "deploy/**", ".github/workflows/release.yaml"],
       "severity": "medium"
     },
     {

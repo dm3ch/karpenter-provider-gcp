@@ -71,7 +71,8 @@ Also flag a change that contradicts a page, such as removing a mitigation the th
 - changed defaults, reservations, labels, taints, tags, metadata or bootstrap output on new nodes;
 - NodeClaims or nodes that now drift, are replaced, are not adopted or are no longer approved;
 - new or changed IAM permissions, chart RBAC, settings, environment variables or feature gates;
-- changed retry, caching, availability or error semantics that alter provisioning outcomes.
+- changed retry, caching, availability or error semantics that alter provisioning outcomes;
+- changed image repositories, chart registries or release artifact names or locations that operators install from.
 
 A good entry names the change and its trigger, who is affected, what to check or do before upgrading, whether existing nodes change, and says explicitly when no action is required. Keep it short and link to docs rather than repeating them. Look at existing `## Unreleased` entries as the pattern.
 

@@ -53,7 +53,7 @@
     {
       "path": "MIGRATION.md",
       "description": "Operator-facing upgrade notes; pattern for compact entries under Unreleased: change, who is affected, what to check, whether action is required",
-      "scope": ["pkg/**", "charts/**", "deploy/**", "cmd/**"]
+      "scope": ["pkg/**", "charts/**", "deploy/**", "cmd/**", ".github/workflows/release.yaml"]
     }
   ]
 }
