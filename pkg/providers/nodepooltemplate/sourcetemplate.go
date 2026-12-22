@@ -24,6 +24,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/samber/lo"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/api/compute/v1"
 	"sigs.k8s.io/controller-runtime/pkg/log"
 )
@@ -114,34 +116,40 @@ func (p *DefaultProvider) resolveTemplateFromNodePool(ctx context.Context, poolN
 	// remainder and reporting it as the pool's current template would hand the caller a stale
 	// bootstrap config while looking authoritative; giving up hands over to the label scan, which
 	// is also newest-wins and says so in the log.
-	var templateURLs []string
-	for _, instanceGroupURL := range nodePool.InstanceGroupUrls {
-		urls, err := p.instanceGroupTemplateURLs(ctx, instanceGroupURL)
-		if err != nil {
-			return nil, err
-		}
-		for _, templateURL := range urls {
-			if !slices.Contains(templateURLs, templateURL) {
-				templateURLs = append(templateURLs, templateURL)
-			}
-		}
+	groupTemplateURLs, err := readAll(ctx, nodePool.InstanceGroupUrls, p.instanceGroupTemplateURLs)
+	if err != nil {
+		return nil, err
 	}
+	templateURLs := lo.Uniq(slices.Concat(groupTemplateURLs...))
 	if len(templateURLs) == 0 {
 		return nil, fmt.Errorf("no instance template named by the instance groups of node pool %q", poolName)
 	}
 
+	templates, err := readAll(ctx, templateURLs, p.getInstanceTemplateByURL)
+	if err != nil {
+		return nil, fmt.Errorf("fetching instance template for node pool %q: %w", poolName, err)
+	}
 	var newest *compute.InstanceTemplate
-	for _, templateURL := range templateURLs {
-		template, err := p.getInstanceTemplateByURL(ctx, templateURL)
-		if err != nil {
-			return nil, fmt.Errorf("fetching instance template for node pool %q: %w", poolName, err)
-		}
+	for _, template := range templates {
 		newest = newerTemplate(newest, template)
 	}
 	if newest == nil {
 		return nil, fmt.Errorf("no instance template resolved for node pool %q", poolName)
 	}
 	return newest, nil
+}
+
+// readAll reads every URL concurrently and returns the results in order, or the first error.
+func readAll[T any](ctx context.Context, urls []string, read func(context.Context, string) (T, error)) ([]T, error) {
+	results := make([]T, len(urls))
+	group, ctx := errgroup.WithContext(ctx)
+	for i, url := range urls {
+		group.Go(func() (err error) {
+			results[i], err = read(ctx, url)
+			return err
+		})
+	}
+	return results, group.Wait()
 }
 
 // instanceGroupTemplateURLs returns the URLs of the instance templates the given managed instance

@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/samber/lo"
@@ -555,4 +556,27 @@ func TestNewerTemplate(t *testing.T) {
 	require.Nil(t, newerTemplate(nil, nil))
 	require.Equal(t, older, newerTemplate(older, undated))
 	require.Equal(t, older, newerTemplate(undated, older))
+}
+
+func TestReadAll(t *testing.T) {
+	t.Parallel()
+
+	urls := []string{"a", "b", "c"}
+	var started sync.WaitGroup
+	started.Add(len(urls))
+	results, err := readAll(context.Background(), urls, func(_ context.Context, url string) (string, error) {
+		started.Done()
+		started.Wait()
+		return "read " + url, nil
+	})
+	require.NoError(t, err)
+	require.Equal(t, []string{"read a", "read b", "read c"}, results, "results keep the order of the URLs")
+
+	_, err = readAll(context.Background(), urls, func(_ context.Context, url string) (string, error) {
+		if url == "b" {
+			return "", fmt.Errorf("cannot read %s", url)
+		}
+		return url, nil
+	})
+	require.ErrorContains(t, err, "cannot read b")
 }

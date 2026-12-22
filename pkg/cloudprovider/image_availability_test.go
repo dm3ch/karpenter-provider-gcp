@@ -307,27 +307,23 @@ func TestCreateWithPartialImages(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			switch {
-			case r.URL.Path == "/projects/test/aggregated/instances":
-				if lookupFails {
-					http.Error(w, "lookup forbidden", http.StatusForbidden)
-					return
-				}
-				items := map[string]compute.InstancesScopedList{}
-				if existingVM {
-					items["zones/us-central1-a"] = compute.InstancesScopedList{Instances: []*compute.Instance{{
-						Name:              "karpenter-claim",
-						Id:                4321,
-						Zone:              "zones/us-central1-a",
-						MachineType:       "zones/us-central1-a/machineTypes/t2a-standard-2",
-						CreationTimestamp: "2025-04-01T00:00:00Z",
-						Status:            "RUNNING",
-						Scheduling:        &compute.Scheduling{ProvisioningModel: "SPOT"},
-						Labels: map[string]string{
-							utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey): string(claim.UID),
-						},
-					}}}
-				}
-				_ = json.NewEncoder(w).Encode(&compute.InstanceAggregatedList{Items: items})
+			case r.URL.Path == "/projects/test/regions/us-central1":
+				_ = json.NewEncoder(w).Encode(&compute.Region{Zones: []string{"zones/us-central1-a"}})
+			case r.URL.Path == "/projects/test/zones/us-central1-a/instances/karpenter-claim" && lookupFails:
+				http.Error(w, "lookup forbidden", http.StatusForbidden)
+			case r.URL.Path == "/projects/test/zones/us-central1-a/instances/karpenter-claim" && existingVM:
+				_ = json.NewEncoder(w).Encode(&compute.Instance{
+					Name:              "karpenter-claim",
+					Id:                4321,
+					Zone:              "zones/us-central1-a",
+					MachineType:       "zones/us-central1-a/machineTypes/t2a-standard-2",
+					CreationTimestamp: "2025-04-01T00:00:00Z",
+					Status:            "RUNNING",
+					Scheduling:        &compute.Scheduling{ProvisioningModel: "SPOT"},
+					Labels: map[string]string{
+						utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey): string(claim.UID),
+					},
+				})
 			case strings.HasSuffix(r.URL.Path, "/instances"):
 				mu.Lock()
 				result.insertions++

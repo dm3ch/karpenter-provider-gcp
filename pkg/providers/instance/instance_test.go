@@ -587,6 +587,9 @@ func newFakeComputeProvider(t *testing.T, handler http.Handler) *DefaultProvider
 		subnetProvider: emptySubnetProvider{},
 		gkeProvider:    &fakeGKEProvider{},
 		instanceCache:  cache.New(instanceCacheExpiration, instanceCacheExpiration),
+
+		regionZones:        []string{"us-central1-a", "us-central1-b", "us-central1-c", "us-central1-f"},
+		regionZonesExpires: time.Now().Add(regionZonesTTL),
 		bootstrapProvider: bootstrapFunc(func(context.Context, string, string) (metadata.BootstrapRelease, error) {
 			return testLaunchImage(&v1alpha1.GCENodeClass{}).Bootstrap, nil
 		}),
@@ -618,6 +621,7 @@ func TestInventoryDoesNotRecordLaunchIncarnation(t *testing.T) {
 		}
 	}))
 	provider.clusterName = "test-cluster"
+	provider.regionZonesExpires = time.Time{}
 
 	instances, err := provider.List(context.Background())
 	require.NoError(t, err)
@@ -2156,8 +2160,6 @@ func newFakeCreateProvider(t *testing.T, insertError func(instanceType, capacity
 			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE", "targetId": "1001"})
 		case strings.Contains(r.URL.Path, "/operations/"):
 			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE", "targetId": "1001"})
-		case strings.HasSuffix(r.URL.Path, "/aggregated/instances"):
-			writeJSON(w, map[string]any{})
 		default:
 			http.NotFound(w, r)
 		}
@@ -2382,8 +2384,6 @@ func TestCreate_FallbackAdoptsSpotInstanceLeftByStockedOutInsert(t *testing.T) {
 			}})
 		case strings.HasSuffix(r.URL.Path, "/zones/us-central1-a/instances/karpenter-leftover") && leftover != nil:
 			writeJSON(w, leftover)
-		case strings.HasSuffix(r.URL.Path, "/aggregated/instances"):
-			writeJSON(w, map[string]any{})
 		default:
 			http.NotFound(w, r)
 		}

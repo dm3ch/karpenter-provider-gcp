@@ -471,18 +471,18 @@ func runCreateScenario(t *testing.T, config createConfig) createResult { //nolin
 			reproWriteJSON(w, &compute.Operation{Name: "op", Status: "DONE", TargetId: 1001})
 			return
 		}
-		if r.URL.Path == "/projects/test/aggregated/instances" {
-			items := map[string]compute.InstancesScopedList{}
-			if config.existingInstance {
-				items["zones/us-central1-a"] = compute.InstancesScopedList{Instances: []*compute.Instance{{
-					Name: "karpenter-claim", Id: 4321, Zone: "zones/us-central1-a", MachineType: "zones/us-central1-a/machineTypes/n2d-standard-4",
-					Labels: map[string]string{
-						utils.SanitizeGCELabelValue(v1alpha1.LabelInstanceLocalSsdCount): "4",
-						utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey):          string(adoptedClaimUID),
-					},
-				}}}
-			}
-			reproWriteJSON(w, &compute.InstanceAggregatedList{Items: items})
+		if r.URL.Path == "/projects/test/regions/us-central1" {
+			reproWriteJSON(w, &compute.Region{Zones: []string{"zones/us-central1-a"}})
+			return
+		}
+		if config.existingInstance && r.URL.Path == "/projects/test/zones/us-central1-a/instances/karpenter-claim" {
+			reproWriteJSON(w, &compute.Instance{
+				Name: "karpenter-claim", Id: 4321, Zone: "zones/us-central1-a", MachineType: "zones/us-central1-a/machineTypes/n2d-standard-4",
+				Labels: map[string]string{
+					utils.SanitizeGCELabelValue(v1alpha1.LabelInstanceLocalSsdCount): "4",
+					utils.SanitizeGCELabelValue(utils.LabelNodeClaimUIDKey):          string(adoptedClaimUID),
+				},
+			})
 			return
 		}
 		if r.URL.Path == "/projects/test/zones/us-central1-a/operations/op" {

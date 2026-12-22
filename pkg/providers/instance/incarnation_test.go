@@ -22,7 +22,9 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/compute/v1"
@@ -128,8 +130,6 @@ func (d launchDouble) provider(t *testing.T) *DefaultProvider {
 			writeJSON(w, operation(d.insertTargetID))
 		case strings.Contains(r.URL.Path, "/operations/"):
 			writeJSON(w, operation(d.terminalTargetID))
-		case strings.HasSuffix(r.URL.Path, "/aggregated/instances"):
-			writeJSON(w, map[string]any{})
 		default:
 			http.NotFound(w, r)
 		}
@@ -177,15 +177,13 @@ func TestCreateStopsWhenARegionalInstanceBelongsToAnotherClaim(t *testing.T) {
 	inserts := 0
 	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/aggregated/instances"):
-			writeJSON(w, &compute.InstanceAggregatedList{Items: map[string]compute.InstancesScopedList{
-				"zones/us-central1-a": {Instances: []*compute.Instance{{
-					Name:   "karpenter-conflict",
-					Id:     999,
-					Zone:   "zones/us-central1-a",
-					Labels: map[string]string{ownershipLabelKey: "another-claim-uid"},
-				}}},
-			}})
+		case strings.HasSuffix(r.URL.Path, "/zones/us-central1-a/instances/karpenter-conflict"):
+			writeJSON(w, &compute.Instance{
+				Name:   "karpenter-conflict",
+				Id:     999,
+				Zone:   "zones/us-central1-a",
+				Labels: map[string]string{ownershipLabelKey: "another-claim-uid"},
+			})
 		case r.Method == http.MethodPost:
 			inserts++
 			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE", "targetId": "1001"})
@@ -194,7 +192,7 @@ func TestCreateStopsWhenARegionalInstanceBelongsToAnotherClaim(t *testing.T) {
 		}
 	}))
 	// Scheduling would select us-central1-b, while the conflicting VM is found by
-	// the region-wide adoption lookup in us-central1-a.
+	// the region-wide adoption lookup in us-central1-a, outside the cluster's zones.
 	useFakeCreateDependencies(p, "us-central1-b")
 
 	instance, err := p.Create(context.Background(), imagesReadyNodeClass(), createClaim("conflict"), createInstanceTypes())
@@ -204,17 +202,16 @@ func TestCreateStopsWhenARegionalInstanceBelongsToAnotherClaim(t *testing.T) {
 	require.Zero(t, inserts, "no VM may be inserted while a same-name VM belongs to another NodeClaim")
 }
 
-// TestCreateStopsWhenAZonalInstanceBelongsToAnotherClaim covers the zonal lookup
-// that runs when the region-wide lookup did not see the VM, for example because
-// the aggregated list is eventually consistent.
+// TestCreateStopsWhenAZonalInstanceBelongsToAnotherClaim covers the check of the
+// selected zone, which must catch the VM when the region-wide lookup failed.
 func TestCreateStopsWhenAZonalInstanceBelongsToAnotherClaim(t *testing.T) {
 	t.Parallel()
 
 	inserts := 0
 	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/aggregated/instances"):
-			writeJSON(w, map[string]any{})
+		case strings.HasSuffix(r.URL.Path, "/regions/us-central1"):
+			http.Error(w, "backend error", http.StatusServiceUnavailable)
 		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/instances/karpenter-conflict"):
 			writeJSON(w, &compute.Instance{
 				Name:   "karpenter-conflict",
@@ -229,12 +226,66 @@ func TestCreateStopsWhenAZonalInstanceBelongsToAnotherClaim(t *testing.T) {
 		}
 	}))
 	useFakeCreateDependencies(p, "us-central1-a")
+	p.regionZonesExpires = time.Time{}
 
 	instance, err := p.Create(context.Background(), imagesReadyNodeClass(), createClaim("conflict"), createInstanceTypes())
 	require.ErrorIs(t, err, ErrInstanceOwnershipConflict)
 	require.True(t, cloudprovider.IsInsufficientCapacityError(err), "core must replace the claim instead of leaving it unlaunched")
 	require.Nil(t, instance)
 	require.Zero(t, inserts, "no VM may be inserted while a same-name VM belongs to another NodeClaim")
+}
+
+// TestAdoptLooksInEveryRegionZone covers a VM and an unreadable zone in every position, because
+// the lookup reads the zones concurrently.
+func TestAdoptLooksInEveryRegionZone(t *testing.T) {
+	t.Parallel()
+
+	const a, b, c = "us-central1-a", "us-central1-b", "us-central1-c"
+	for name, tt := range map[string]struct {
+		vmZone, unreadableZone string
+		wantErr                bool
+	}{
+		"VM in the first zone":                  {vmZone: a},
+		"VM in the last zone":                   {vmZone: c},
+		"no VM":                                 {},
+		"VM found despite an unreadable zone":   {vmZone: c, unreadableZone: a},
+		"no VM, so an unreadable zone may hide": {unreadableZone: b, wantErr: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var regionReads atomic.Int32
+			p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch {
+				case strings.HasSuffix(r.URL.Path, "/regions/us-central1"):
+					regionReads.Add(1)
+					writeJSON(w, &compute.Region{Zones: []string{"zones/" + a, "zones/" + b, "zones/" + c}})
+				case tt.unreadableZone != "" && strings.Contains(r.URL.Path, "/zones/"+tt.unreadableZone+"/"):
+					http.Error(w, "backend error", http.StatusServiceUnavailable)
+				case tt.vmZone != "" && strings.HasSuffix(r.URL.Path, "/zones/"+tt.vmZone+"/instances/karpenter-claim"):
+					writeJSON(w, &compute.Instance{Name: "karpenter-claim", Id: 42, Zone: "zones/" + tt.vmZone, Labels: map[string]string{ownershipLabelKey: testClaimUID}})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			useFakeCreateDependencies(p, a)
+			p.regionZonesExpires = time.Time{}
+
+			for range 2 {
+				instance, err := p.Adopt(context.Background(), createClaim("claim"))
+				if tt.wantErr {
+					require.Error(t, err)
+					continue
+				}
+				require.NoError(t, err)
+				if tt.vmZone == "" {
+					require.Nil(t, instance)
+					continue
+				}
+				require.Equal(t, tt.vmZone, instance.Location)
+			}
+			require.Equal(t, int32(1), regionReads.Load(), "the region's zones are reused")
+		})
+	}
 }
 
 // TestAdoptedNumericIDKeepsTheRecordedIncarnation guards the retried launch: core
@@ -295,15 +346,13 @@ func TestCreateStopsWhenAnAdoptedInstanceIsNotTheRecordedOne(t *testing.T) {
 	inserts := 0
 	p := newFakeComputeProvider(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
-		case strings.HasSuffix(r.URL.Path, "/aggregated/instances"):
-			writeJSON(w, &compute.InstanceAggregatedList{Items: map[string]compute.InstancesScopedList{
-				"zones/us-central1-a": {Instances: []*compute.Instance{{
-					Name:   "karpenter-replaced",
-					Id:     5678,
-					Zone:   "zones/us-central1-a",
-					Labels: map[string]string{ownershipLabelKey: testClaimUID},
-				}}},
-			}})
+		case strings.HasSuffix(r.URL.Path, "/zones/us-central1-a/instances/karpenter-replaced"):
+			writeJSON(w, &compute.Instance{
+				Name:   "karpenter-replaced",
+				Id:     5678,
+				Zone:   "zones/us-central1-a",
+				Labels: map[string]string{ownershipLabelKey: testClaimUID},
+			})
 		case r.Method == http.MethodPost:
 			inserts++
 			writeJSON(w, map[string]any{"name": "op-1", "status": "DONE", "targetId": "1001"})

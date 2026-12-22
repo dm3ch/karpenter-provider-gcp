@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"cloud.google.com/go/compute/apiv1/computepb"
@@ -65,6 +66,7 @@ import (
 const (
 	maxInstanceTypes            = 20
 	instanceCacheExpiration     = 15 * time.Second
+	regionZonesTTL              = time.Hour
 	zoneOperationPollInterval   = 1 * time.Second
 	defaultZoneOperationTimeout = 2 * time.Minute
 
@@ -111,6 +113,10 @@ type DefaultProvider struct {
 
 	// In current implementation, instanceID == InstanceName
 	instanceCache *cache.Cache
+
+	regionZonesMu      sync.RWMutex
+	regionZones        []string
+	regionZonesExpires time.Time
 
 	clusterName           string
 	clusterLocation       string
@@ -433,28 +439,27 @@ func (p *DefaultProvider) isInstanceExists(ctx context.Context, zone, instanceNa
 	return instance, true, nil
 }
 
+// findInstanceByNodeClaim looks for the claim's VM in every zone of the region, not only the cluster's
+// zones, which can change after an earlier attempt launched it. Concurrent zonal reads are faster than an
+// aggregated list, which every launch would wait for. Without a VM, any unreadable zone makes the result
+// unknown.
 func (p *DefaultProvider) findInstanceByNodeClaim(ctx context.Context, nodeClaim *karpv1.NodeClaim) (*compute.Instance, error) {
-	instanceName := fmt.Sprintf("karpenter-%s", nodeClaim.Name)
-	call := p.computeService.Instances.AggregatedList(p.projectID).Filter(fmt.Sprintf("name eq %s", instanceName))
-
-	regionPrefix := "zones/" + p.region + "-"
-	var instance *compute.Instance
-	err := call.Pages(ctx, func(resp *compute.InstanceAggregatedList) error {
-		for zoneKey, items := range resp.Items {
-			if !strings.HasPrefix(zoneKey, regionPrefix) {
-				continue
-			}
-			for _, i := range items.Instances {
-				instance = i
-				return nil
-			}
-		}
-		return nil
-	})
+	zones, err := p.getZonesInRegion(ctx)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("listing zones: %w", err)
 	}
-	return instance, nil
+	instances, errs := make([]*compute.Instance, len(zones)), make([]error, len(zones))
+	var wg sync.WaitGroup
+	for i, zone := range zones {
+		wg.Go(func() {
+			instances[i], _, errs[i] = p.isInstanceExists(ctx, zone, fmt.Sprintf("karpenter-%s", nodeClaim.Name))
+		})
+	}
+	wg.Wait()
+	if instance, found := lo.Find(instances, func(instance *compute.Instance) bool { return instance != nil }); found {
+		return instance, nil
+	}
+	return nil, errors.Join(errs...)
 }
 
 func lastPathSegment(value string) string {
@@ -1904,6 +1909,12 @@ func (p *DefaultProvider) List(ctx context.Context) ([]*Instance, error) {
 }
 
 func (p *DefaultProvider) getZonesInRegion(ctx context.Context) ([]string, error) {
+	p.regionZonesMu.RLock()
+	cached, expires := p.regionZones, p.regionZonesExpires
+	p.regionZonesMu.RUnlock()
+	if time.Now().Before(expires) {
+		return cached, nil
+	}
 	region, err := p.computeService.Regions.Get(p.projectID, p.region).Context(ctx).Do()
 	if err != nil {
 		return nil, err
@@ -1914,6 +1925,12 @@ func (p *DefaultProvider) getZonesInRegion(ctx context.Context) ([]string, error
 		parts := strings.Split(zoneURL, "/")
 		zones = append(zones, parts[len(parts)-1])
 	}
+	if len(zones) == 0 {
+		return nil, fmt.Errorf("region %s has no zones", p.region)
+	}
+	p.regionZonesMu.Lock()
+	p.regionZones, p.regionZonesExpires = zones, time.Now().Add(regionZonesTTL)
+	p.regionZonesMu.Unlock()
 	return zones, nil
 }
 
