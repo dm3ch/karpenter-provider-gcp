@@ -62,3 +62,17 @@ Flag a PR that adds, removes or materially changes any of the following without 
 - the release, signing or provenance pipeline.
 
 Also flag a change that contradicts a page, such as removing a mitigation the threat model relies on, or adding a permission it assumes is absent. Name the trigger and the section to update. Do not flag refactors, bug fixes, new fields, tests or docs that leave these boundaries unchanged, and do not require detail the pages deliberately leave to the code, such as refresh intervals, tool inventories or full controller lists.
+
+## MIGRATION.md entry for upgrade-visible behavior changes
+
+[`MIGRATION.md`](../MIGRATION.md) tells operators what to check before upgrading. Expect a compact entry under `## Unreleased` in the same PR when a change alters what an operator can observe or must do after upgrading, even if no API field, chart value or flag changes:
+
+- instance types, zones or offerings that are no longer offered, or are offered differently, and NodePools that can end up with none;
+- changed defaults, reservations, labels, taints, tags, metadata or bootstrap output on new nodes;
+- NodeClaims or nodes that now drift, are replaced, are not adopted or are no longer approved;
+- new or changed IAM permissions, chart RBAC, settings, environment variables or feature gates;
+- changed retry, caching, availability or error semantics that alter provisioning outcomes.
+
+A good entry names the change and its trigger, who is affected, what to check or do before upgrading, whether existing nodes change, and says explicitly when no action is required. Keep it short and link to docs rather than repeating them. Look at existing `## Unreleased` entries as the pattern.
+
+Flag a PR that makes such a change without an entry, ticks the `MIGRATION.md` checkbox without one, or adds an entry that only restates the PR or omits the affected group and the action. Name the observable change that needs the entry. Do not flag refactors, tests, docs-only changes, generated code, or bug fixes whose only effect is that documented behavior now works, and do not require an entry for changes already covered by one in the PR. Missing entries are medium severity; an entry that omits required operator action is also medium.

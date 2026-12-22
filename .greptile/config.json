@@ -53,6 +53,12 @@
       "severity": "high"
     },
     {
+      "id": "migration-upgrade-visible-changes",
+      "rule": "A change that alters what an operator can observe or must do after upgrading needs a compact MIGRATION.md entry under `## Unreleased` in the same PR, even without an API, chart value or flag change: instance types, zones or offerings no longer offered or offered differently (including NodePools left with none), changed defaults, labels, taints, metadata or bootstrap output on new nodes, NodeClaims or nodes that now drift, are replaced, are not adopted or are no longer approved, new or changed IAM, chart RBAC, settings, environment variables or feature gates, and changed retry, caching or error semantics that alter provisioning outcomes. Apply the criteria and exclusions in the `MIGRATION.md entry for upgrade-visible behavior changes` section of .greptile/rules.md. Flag a missing entry, a ticked MIGRATION.md checkbox without one, or an entry that omits who is affected or the required action; name the observable change. Do not flag refactors, tests, docs-only or generated changes, or bug fixes that only make documented behavior work.",
+      "scope": ["cmd/**", "pkg/**", "charts/**", "deploy/**"],
+      "severity": "medium"
+    },
+    {
       "id": "e2e-coverage-opportunity",
       "rule": "When a change adds or materially changes user-visible behavior that depends on real GKE, GCP, or Kubernetes integration, assess whether an end-to-end test would cover risk that unit tests cannot. Only flag practical, high-value scenarios that fit the existing test/suites infrastructure, such as provisioning, node registration or configuration, lifecycle, drift, consolidation, repair, networking, storage, or GPU behavior. Do not request end-to-end coverage for refactors, generated or documentation-only changes, or behavior already well covered below cloud and process boundaries. Explain the uncovered integration risk and suggest a compact test outline with the existing or proposed suite, setup, action, key observable assertions, and cleanup; avoid implementation-level detail.",
       "scope": ["cmd/**", "pkg/**", "charts/**", "deploy/**", "hack/**"],
