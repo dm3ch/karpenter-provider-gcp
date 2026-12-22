@@ -459,6 +459,15 @@ type KubeletConfiguration struct {
 	// without it, providing a swap device or file is up to the node image or a DaemonSet.
 	// +optional
 	MemorySwap *MemorySwapConfiguration `json:"memorySwap,omitempty"`
+	// SingleProcessOOMKill, when true, stops the kubelet from setting memory.oom.group
+	// on container cgroups, so an out-of-memory event kills only the offending process
+	// instead of every process in the container. This matches cgroup v1 behavior and
+	// helps workloads whose forked children can hit the container memory limit. On
+	// cgroup v1 nodes only true is valid. Requires GKE 1.32.4-gke.1132000,
+	// 1.33.0-gke.1748000 or later.
+	// Default: false on cgroup v2
+	// +optional
+	SingleProcessOOMKill *bool `json:"singleProcessOOMKill,omitempty"`
 	// ShutdownGracePeriod is how long the node delays its shutdown so that pods
 	// can terminate, for example when GCE stops or deletes the VM. It turns on
 	// graceful node shutdown. Spot nodes default to 30s; on-demand nodes default

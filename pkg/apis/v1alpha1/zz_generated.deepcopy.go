@@ -620,6 +620,11 @@ func (in *KubeletConfiguration) DeepCopyInto(out *KubeletConfiguration) {
 		*out = new(MemorySwapConfiguration)
 		**out = **in
 	}
+	if in.SingleProcessOOMKill != nil {
+		in, out := &in.SingleProcessOOMKill, &out.SingleProcessOOMKill
+		*out = new(bool)
+		**out = **in
+	}
 	if in.ShutdownGracePeriod != nil {
 		in, out := &in.ShutdownGracePeriod, &out.ShutdownGracePeriod
 		*out = new(v1.Duration)

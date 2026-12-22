@@ -382,6 +382,9 @@ func applyNodeClassRuntimeKubeletConfig(config *kubeletconfig.KubeletConfigurati
 	if overlay.MemorySwap != nil && overlay.MemorySwap.SwapBehavior != "" {
 		config.MemorySwap.SwapBehavior = overlay.MemorySwap.SwapBehavior
 	}
+	if overlay.SingleProcessOOMKill != nil {
+		config.SingleProcessOOMKill = overlay.SingleProcessOOMKill
+	}
 	applyNodeClassShutdownKubeletConfig(config, overlay)
 }
 

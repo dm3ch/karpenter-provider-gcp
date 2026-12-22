@@ -196,6 +196,22 @@ var _ = DescribeTable("kubeletConfiguration honored on provisioned nodes (#398)"
 		assertOnNode: assertStaticCPUManagerPolicy,
 	}, SpecTimeout(15*time.Minute)),
 
+	// singleProcessOOMKill defaults to false on cgroup v2, so true proves the
+	// node class value reached the running kubelet.
+	Entry("COS: singleProcessOOMKill reaches the kubelet", kubeletConfigCase{
+		tc: environment.TestCase{
+			CapacityType:  karpv1.CapacityTypeOnDemand,
+			Arch:          karpv1.ArchitectureAmd64,
+			Families:      []string{"n2"},
+			InstanceTypes: []string{"n2-standard-2"},
+			ImageFamily:   gcpv1alpha1.ImageFamilyContainerOptimizedOS,
+		},
+		kubeletConfig: map[string]any{
+			"singleProcessOOMKill": true,
+		},
+		assertOnNode: assertSingleProcessOOMKill,
+	}, SpecTimeout(15*time.Minute)),
+
 	Entry("COS: on-demand shutdown defaults", shutdownConfigCase(karpv1.CapacityTypeOnDemand, nil, 0, 0), SpecTimeout(15*time.Minute)),
 	Entry("COS: Spot shutdown defaults", shutdownConfigCase(karpv1.CapacityTypeSpot, nil, 30*time.Second, 15*time.Second), SpecTimeout(15*time.Minute)),
 	Entry("COS: on-demand shutdown overrides", shutdownConfigCase(karpv1.CapacityTypeOnDemand, map[string]any{
@@ -515,6 +531,15 @@ func kubeletConfigz(ctx context.Context, nodeName string) json.RawMessage {
 	Expect(json.Unmarshal(raw, &response)).To(Succeed())
 	Expect(response.KubeletConfig).NotTo(BeNil(), "configz must include kubeletconfig")
 	return *response.KubeletConfig
+}
+
+// assertSingleProcessOOMKill reads the running kubelet, not the instance
+// metadata: GKE bootstrap must deliver the setting to the effective config.
+func assertSingleProcessOOMKill(ctx context.Context, node *corev1.Node) {
+	var config kubeletconfig.KubeletConfiguration
+	Expect(json.Unmarshal(kubeletConfigz(ctx, node.Name), &config)).To(Succeed())
+	Expect(config.SingleProcessOOMKill).NotTo(BeNil(), "configz must include singleProcessOOMKill")
+	Expect(*config.SingleProcessOOMKill).To(BeTrue())
 }
 
 // assertStaticCPUManagerPolicy checks the effective kubelet policy and that it

@@ -457,6 +457,69 @@ func TestApplyNodeClassKubeletConfigLeavesSwapUnsetWhenOverlayOmitsIt(t *testing
 		"an empty memorySwap must not clear the source template's swapBehavior")
 }
 
+func TestApplyNodeClassKubeletConfigSetsSingleProcessOOMKill(t *testing.T) {
+	config := &kubeletconfig.KubeletConfiguration{}
+	overlay := &v1alpha1.KubeletConfiguration{SingleProcessOOMKill: lo.ToPtr(true)}
+
+	applyNodeClassKubeletConfig(config, overlay)
+
+	require.NotNil(t, config.SingleProcessOOMKill)
+	require.True(t, *config.SingleProcessOOMKill)
+
+	// An explicit false overrides a source template that sets it.
+	config = &kubeletconfig.KubeletConfiguration{SingleProcessOOMKill: lo.ToPtr(true)}
+	applyNodeClassKubeletConfig(config, &v1alpha1.KubeletConfiguration{SingleProcessOOMKill: lo.ToPtr(false)})
+
+	require.NotNil(t, config.SingleProcessOOMKill)
+	require.False(t, *config.SingleProcessOOMKill)
+}
+
+func TestApplyNodeClassKubeletConfigLeavesSingleProcessOOMKillUnsetWhenOverlayOmitsIt(t *testing.T) {
+	config := &kubeletconfig.KubeletConfiguration{}
+	overlay := &v1alpha1.KubeletConfiguration{MaxPods: lo.ToPtr[int32](64)}
+
+	applyNodeClassKubeletConfig(config, overlay)
+
+	require.Nil(t, config.SingleProcessOOMKill, "the kubelet must pick its own default when the node class omits it")
+	require.Equal(t, int32(64), config.MaxPods)
+
+	config = &kubeletconfig.KubeletConfiguration{SingleProcessOOMKill: lo.ToPtr(true)}
+	applyNodeClassKubeletConfig(config, overlay)
+
+	require.NotNil(t, config.SingleProcessOOMKill)
+	require.True(t, *config.SingleProcessOOMKill, "the source template's singleProcessOOMKill must survive an overlay that omits it")
+}
+
+func TestBuildInstance_KubeletSingleProcessOOMKill(t *testing.T) {
+	provider := makeProvider()
+	nodeClass := &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{KubeletConfiguration: &v1alpha1.KubeletConfiguration{
+		SingleProcessOOMKill: lo.ToPtr(true),
+	}}}
+	sourceMetadata := computeMetadataValues(map[string]string{
+		metadata.KubeLabelsKey:    "max-pods-per-node=110,max-pods=110",
+		metadata.KubeEnvKey:       requiredSourceKubeEnv + "KUBELET_ARGS: --max-pods=110 --node-labels=max-pods-per-node=110,max-pods=110\n",
+		metadata.KubeletConfigKey: "nodeStatusUpdateFrequency: 10s\n",
+	})
+
+	instance, err := provider.buildInstance(
+		context.Background(),
+		spotOrOnDemandNodeClaim(), nodeClass, makeNonGPUIT(), sourceMetadata,
+		makeCluster("projects/p/global/networks/my-vpc", "regions/us-central1/subnetworks/my-subnet", "pods", false),
+		"us-central1-a", "karpenter-oom-test",
+		karpv1.CapacityTypeOnDemand, nil, 0, "pods", testLaunchImage(nodeClass),
+	)
+	require.NoError(t, err)
+
+	kubeletConfig := metadataValue(instance.Metadata, metadata.KubeletConfigKey)
+	require.Contains(t, kubeletConfig, "singleProcessOOMKill: true")
+	var got kubeletconfig.KubeletConfiguration
+	require.NoError(t, yaml.Unmarshal([]byte(kubeletConfig), &got))
+	require.NotNil(t, got.SingleProcessOOMKill)
+	require.True(t, *got.SingleProcessOOMKill)
+	require.Equal(t, "10s", got.NodeStatusUpdateFrequency.Duration.String(),
+		"source kubelet-config entries the node class does not set must survive")
+}
+
 func TestBuildInstance_KubeletSwapConfig(t *testing.T) {
 	provider := makeProvider()
 	nodeClass := &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{KubeletConfiguration: &v1alpha1.KubeletConfiguration{
