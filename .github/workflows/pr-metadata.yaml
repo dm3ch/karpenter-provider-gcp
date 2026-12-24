@@ -32,8 +32,10 @@ jobs:
     name: Prow commands and labels
     # Dependabot and fork pull_request/pull_request_review runs have no Actions
     # secrets and a read-only token; the schedule sweeps them and human comments
-    # still handle commands.
+    # still handle commands. Only the canonical repository has the Prow GitHub
+    # App credentials; forks would fail at "Create Prow token" on every run.
     if: >-
+      github.repository == 'karpenter-gcp/karpenter-provider-gcp' &&
       github.actor != 'dependabot[bot]' &&
       (github.event_name != 'status' || github.event.state == 'success') &&
       (!contains(fromJSON('["pull_request", "pull_request_review"]'), github.event_name) ||
