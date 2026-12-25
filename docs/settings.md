@@ -259,13 +259,13 @@ controller:
 
 The controller runs with `controller.priorityClassName: system-cluster-critical`, the same default as Karpenter on AWS and Azure. The class is built into Kubernetes, so it exists on every cluster.
 
-GKE admits pods that use `system-node-critical` or `system-cluster-critical` outside `kube-system` only when the namespace has a ResourceQuota that selects that PriorityClass. Without it, the ReplicaSet reports `FailedCreate` with `insufficient quota to match these scopes: [{PriorityClass In [system-node-critical system-cluster-critical]}]` and no controller pod starts. The chart therefore creates the quota in the release namespace. It also covers `system-node-critical`, which the optional [node-problem-detector](spot-preemption.md#detector-configuration) subchart uses; that DaemonSet runs one pod per Spot node, so raise `resourceQuota.pods` above the number of Spot nodes if you enable it.
+GKE admits pods that use `system-node-critical` or `system-cluster-critical` outside `kube-system` only when the namespace has a ResourceQuota that selects that PriorityClass. Without it, the ReplicaSet reports `FailedCreate` with `insufficient quota to match these scopes: [{PriorityClass In [system-node-critical system-cluster-critical]}]` and no controller pod starts. The chart therefore creates the quota in the release namespace. It also covers `system-node-critical`, which the optional [node-problem-detector](spot-preemption.md#detector-configuration) subchart uses.
 
-| Helm value                     | Default                   | Description                                                                                                                                             |
-|--------------------------------|---------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `controller.priorityClassName` | `system-cluster-critical` | PriorityClass for the controller pods. An empty string omits the field.                                                                                 |
-| `resourceQuota.enabled`        | `true`                    | Create the ResourceQuota that GKE requires for `system-*-critical` pods outside `kube-system`.                                                          |
-| `resourceQuota.pods`           | `100`                     | Maximum number of pods in the release namespace that may use those classes: the controller replicas, plus one per Spot node with node-problem-detector. |
+| Helm value                     | Default                   | Description                                                                                                                                    |
+|--------------------------------|---------------------------|------------------------------------------------------------------------------------------------------------------------------------------------|
+| `controller.priorityClassName` | `system-cluster-critical` | PriorityClass for the controller pods. An empty string omits the field.                                                                        |
+| `resourceQuota.enabled`        | `true`                    | Create the ResourceQuota that GKE requires for `system-*-critical` pods outside `kube-system`.                                                 |
+| `resourceQuota.pods`           | `null`                    | Maximum number of pods in the release namespace that may use those classes. Unset by default: the quota only admits such pods and limits none. |
 
 ### Use a different PriorityClass
 

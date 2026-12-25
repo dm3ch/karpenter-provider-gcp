@@ -59,7 +59,7 @@ The detector is the upstream [node-problem-detector chart](https://github.com/de
 | `node-problem-detector.priorityClassName` | `system-node-critical`             | Keeps it from being evicted off a node it is watching |
 | `node-problem-detector.resources`         | 10m CPU / 32Mi                     | Per-node cost                                         |
 
-`system-node-critical` pods outside `kube-system` need a ResourceQuota on GKE; the chart creates one, capped by `resourceQuota.pods` (default `100`). The detector runs one pod per Spot node, so raise that value above the number of Spot nodes. See [Controller PriorityClass](settings.md#controller-priorityclass).
+`system-node-critical` pods outside `kube-system` need a ResourceQuota on GKE; the chart creates one without a pod limit by default. See [Controller PriorityClass](settings.md#controller-priorityclass).
 
 The poll interval and request timeout live in the monitor config under `node-problem-detector.settings.custom_monitor_definitions`, defaulting to a check every 2 seconds with a 5 second timeout.
 

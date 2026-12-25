@@ -11,8 +11,10 @@ metadata:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
+  {{- with .Values.resourceQuota.pods }}
   hard:
-    pods: {{ .Values.resourceQuota.pods | quote }}
+    pods: {{ . | quote }}
+  {{- end }}
   scopeSelector:
     matchExpressions:
       - operator: In

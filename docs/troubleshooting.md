@@ -90,11 +90,11 @@ kubectl describe replicaset -n karpenter-system -l app.kubernetes.io/name=karpen
 
 The `FailedCreate` message names the cause:
 
-| Message                                                                                                         | Cause and fix                                                                                                                                                                                                |
-|-----------------------------------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `no PriorityClass with name <name> was found`                                                                   | `controller.priorityClassName` names a class that does not exist. Create it, or set an existing one.                                                                                                         |
-| `insufficient quota to match these scopes: [{PriorityClass In [system-node-critical system-cluster-critical]}]` | GKE found no ResourceQuota for `system-*-critical` pods in the namespace. Check `resourceQuota.enabled` and `kubectl get resourcequota -n karpenter-system`, or create your own quota.                       |
-| `exceeded quota: <release>-critical-pods, requested: pods=1, used: pods=100, limited: pods=100`                 | The quota's `resourceQuota.pods` limit is reached, usually by the node-problem-detector DaemonSet on a large Spot fleet. Raise `resourceQuota.pods` above the number of Spot nodes plus controller replicas. |
+| Message                                                                                                         | Cause and fix                                                                                                                                                                            |
+|-----------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `no PriorityClass with name <name> was found`                                                                   | `controller.priorityClassName` names a class that does not exist. Create it, or set an existing one.                                                                                     |
+| `insufficient quota to match these scopes: [{PriorityClass In [system-node-critical system-cluster-critical]}]` | GKE found no ResourceQuota for `system-*-critical` pods in the namespace. Check `resourceQuota.enabled` and `kubectl get resourcequota -n karpenter-system`, or create your own quota.   |
+| `exceeded quota: <release>-critical-pods, requested: pods=1, used: pods=100, limited: pods=100`                 | You set `resourceQuota.pods` and the pods that use the `system-*-critical` classes, such as one node-problem-detector pod per Spot node, exceed it. Raise or unset `resourceQuota.pods`. |
 
 See [Controller PriorityClass](settings.md#controller-priorityclass).
 

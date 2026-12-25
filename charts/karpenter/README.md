@@ -161,7 +161,7 @@ serviceMonitor:
 | podLabels | object | `{}` |  |
 | podSecurityContext | object | <pre lang="yaml">runAsNonRoot: true<br>seccompProfile:<br>  type: RuntimeDefault</pre> | Security context applied at the pod level. |
 | resourceQuota.enabled | bool | `true` | Create the ResourceQuota that GKE requires for system-node-critical and system-cluster-critical pods outside kube-system. Set to false when you install into kube-system, manage the quota yourself, or use another PriorityClass. |
-| resourceQuota.pods | int | `100` | Maximum number of pods in the release namespace that may use those PriorityClasses: the controller replicas, plus one per Spot node when node-problem-detector is enabled. |
+| resourceQuota.pods | integer | `nil` | Maximum number of pods in the release namespace that may use those PriorityClasses. Unset by default: the quota then only admits such pods and limits none. |
 | securityContext | object | <pre lang="yaml">allowPrivilegeEscalation: false<br>capabilities:<br>  drop:<br>    - ALL<br>readOnlyRootFilesystem: true<br>runAsNonRoot: true<br>seccompProfile:<br>  type: RuntimeDefault</pre> | Security context applied to the karpenter container. |
 | serviceAccount.annotations | object | `{}` | Annotations to add to the service account |
 | serviceAccount.automount | bool | `true` | Automatically mount a ServiceAccount's API credentials? |
