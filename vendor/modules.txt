@@ -303,7 +303,7 @@ github.com/prometheus/client_golang/prometheus/promhttp/internal
 # github.com/prometheus/client_model v0.6.3
 ## explicit; go 1.23
 github.com/prometheus/client_model/go
-# github.com/prometheus/common v0.72.0
+# github.com/prometheus/common v0.72.1
 ## explicit; go 1.26.0
 github.com/prometheus/common/expfmt
 github.com/prometheus/common/model
@@ -1084,8 +1084,8 @@ k8s.io/client-go/util/keyutil
 k8s.io/client-go/util/retry
 k8s.io/client-go/util/watchlist
 k8s.io/client-go/util/workqueue
-# k8s.io/cloud-provider v0.35.0
-## explicit; go 1.25.0
+# k8s.io/cloud-provider v0.37.0
+## explicit; go 1.26.0
 k8s.io/cloud-provider/api
 # k8s.io/component-base v0.37.0
 ## explicit; go 1.26.0
@@ -1104,18 +1104,18 @@ k8s.io/component-base/metrics/prometheus/feature
 k8s.io/component-base/metrics/prometheusextension
 k8s.io/component-base/tracing/api/v1
 k8s.io/component-base/version
-# k8s.io/component-helpers v0.35.0
-## explicit; go 1.25.0
+# k8s.io/component-helpers v0.37.0
+## explicit; go 1.26.0
 k8s.io/component-helpers/resource
 k8s.io/component-helpers/scheduling/corev1
 k8s.io/component-helpers/scheduling/corev1/nodeaffinity
 k8s.io/component-helpers/storage/volume
-# k8s.io/csi-translation-lib v0.35.0
-## explicit; go 1.25.0
+# k8s.io/csi-translation-lib v0.37.0
+## explicit; go 1.26.0
 k8s.io/csi-translation-lib
 k8s.io/csi-translation-lib/plugins
-# k8s.io/dynamic-resource-allocation v0.35.0
-## explicit; go 1.25.0
+# k8s.io/dynamic-resource-allocation v0.37.0
+## explicit; go 1.26.0
 k8s.io/dynamic-resource-allocation/cel
 # k8s.io/klog/v2 v2.140.0
 ## explicit; go 1.21
@@ -1229,7 +1229,7 @@ sigs.k8s.io/controller-runtime/pkg/webhook/internal/metrics
 ## explicit; go 1.23
 sigs.k8s.io/json
 sigs.k8s.io/json/internal/golang/encoding/json
-# sigs.k8s.io/karpenter v1.15.3
+# sigs.k8s.io/karpenter v1.16.0
 ## explicit; go 1.26.12
 sigs.k8s.io/karpenter/pkg/apis
 sigs.k8s.io/karpenter/pkg/apis/autoscaling/v1beta1
@@ -1284,6 +1284,7 @@ sigs.k8s.io/karpenter/pkg/operator/options
 sigs.k8s.io/karpenter/pkg/scheduling
 sigs.k8s.io/karpenter/pkg/scheduling/dynamicresources
 sigs.k8s.io/karpenter/pkg/state/cost
+sigs.k8s.io/karpenter/pkg/state/nodepoolbackoff
 sigs.k8s.io/karpenter/pkg/state/nodepoolhealth
 sigs.k8s.io/karpenter/pkg/state/prediction
 sigs.k8s.io/karpenter/pkg/state/virtualpods

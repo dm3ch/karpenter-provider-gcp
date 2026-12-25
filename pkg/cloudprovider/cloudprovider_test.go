@@ -30,6 +30,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	karpv1 "sigs.k8s.io/karpenter/pkg/apis/v1"
 	karpcloudprovider "sigs.k8s.io/karpenter/pkg/cloudprovider"
+	"sigs.k8s.io/karpenter/pkg/controllers/node/health"
 	"sigs.k8s.io/karpenter/pkg/events"
 	karpopts "sigs.k8s.io/karpenter/pkg/operator/options"
 	"sigs.k8s.io/karpenter/pkg/scheduling"
@@ -249,7 +250,7 @@ func TestCreateMatchesAdoptedCountOutsideFilteredCandidates(t *testing.T) {
 	two := variantInstanceType("n2d-standard-8", "2")
 	for _, it := range []*karpcloudprovider.InstanceType{zero, two} {
 		it.Overhead = &karpcloudprovider.InstanceTypeOverhead{}
-		it.Offerings = karpcloudprovider.Offerings{&karpcloudprovider.Offering{Available: true, Requirements: scheduling.NewRequirements()}}
+		it.Offerings = karpcloudprovider.Offerings{&karpcloudprovider.Offering{Available: true, Compatible: true, Requirements: scheduling.NewRequirements()}}
 	}
 	zero.Capacity = corev1.ResourceList{corev1.ResourceEphemeralStorage: resource.MustParse("50Gi")}
 	two.Capacity = corev1.ResourceList{corev1.ResourceEphemeralStorage: resource.MustParse("700Gi")}
@@ -306,7 +307,7 @@ func TestCreatePublishesBootDiskTooSmallEvent(t *testing.T) {
 
 	it := variantInstanceType("n2d-standard-8", "0")
 	it.Overhead = &karpcloudprovider.InstanceTypeOverhead{}
-	it.Offerings = karpcloudprovider.Offerings{&karpcloudprovider.Offering{Available: true, Requirements: scheduling.NewRequirements()}}
+	it.Offerings = karpcloudprovider.Offerings{&karpcloudprovider.Offering{Available: true, Compatible: true, Requirements: scheduling.NewRequirements()}}
 	nodeClass := &v1alpha1.GCENodeClass{ObjectMeta: metav1.ObjectMeta{Name: "default"}}
 	nodeClass.StatusConditions().SetTrue(v1alpha1.ConditionTypeImagesReady)
 	nodeClass.StatusConditions().SetTrue(v1alpha1.ConditionTypeNodePoolTemplateReady)
@@ -396,6 +397,14 @@ func TestMatchVariantForInstance_NoNameMatch(t *testing.T) {
 	got, ok := matchVariantForInstance(its, instanceWithSSDLabel("x9-standard-2", "0"))
 	require.False(t, ok)
 	require.Nil(t, got)
+}
+
+func TestRepairPoliciesAreValidForCoreRepair(t *testing.T) {
+	t.Parallel()
+	ctx := karpopts.ToContext(context.Background(), &karpopts.Options{FeatureGates: karpopts.FeatureGates{NodeRepair: true}})
+	matcher, err := health.NewRepairPolicyMatcher(ctx, &CloudProvider{})
+	require.NoError(t, err, "the controller refuses to start when core rejects the repair policies")
+	require.NotNil(t, matcher)
 }
 
 func TestRepairPolicies(t *testing.T) {

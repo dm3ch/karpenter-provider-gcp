@@ -206,6 +206,33 @@ func TestListUnavailableOfferingsDoNotGrowStaticCache(t *testing.T) {
 		"unavailable offering changes must not create new static instance type cache entries")
 }
 
+// Core launches only into offerings that are both Available and Compatible. A stockout is transient capacity, so it
+// stays Compatible; the offerings List emits for a served zone must otherwise be launchable.
+func TestListOfferingsAreLaunchableUnlessCapacityIsUnavailable(t *testing.T) {
+	ctx := options.ToContext(context.Background(), &options.Options{VMMemoryOverheadPercent: 0.07})
+	p := newTestProvider()
+	nodeClass := &v1alpha1.GCENodeClass{}
+
+	its, err := p.List(ctx, nodeClass)
+	require.NoError(t, err)
+	require.NotEmpty(t, its)
+	for _, it := range its {
+		require.NotEmpty(t, it.Offerings)
+		require.Len(t, it.Offerings.Launchable(), len(it.Offerings), "every offering of %s must be launchable", it.Name)
+	}
+
+	p.unavailableOfferings.MarkUnavailable(ctx, "ICE", "n2-standard-4", "us-central1-a", karpv1.CapacityTypeSpot)
+	its, err = p.List(ctx, nodeClass)
+	require.NoError(t, err)
+	spot, ok := lo.Find(its[0].Offerings, func(o *cloudprovider.Offering) bool {
+		return o.Requirements.Get(karpv1.CapacityTypeLabelKey).Any() == karpv1.CapacityTypeSpot
+	})
+	require.True(t, ok)
+	require.False(t, spot.Available)
+	require.True(t, spot.Compatible, "a stockout may recover, so core must keep treating the offering as compatible")
+	require.NotEmpty(t, its[0].Offerings.Launchable(), "the on-demand offering stays launchable")
+}
+
 func TestListRebuildsRequirementsWithInjectedOfferings(t *testing.T) {
 	ctx := options.ToContext(context.Background(), &options.Options{VMMemoryOverheadPercent: 0.07})
 	p := newTestProvider()
@@ -2168,7 +2195,7 @@ func TestListDisablesOfferingsOfRejectedDiskTypes(t *testing.T) {
 		its, err := p.List(ctx, &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{Disks: []v1alpha1.Disk{{Boot: true, SizeGiB: 50, Category: category}}}})
 		require.NoError(t, err)
 		return lo.Uniq(lo.FilterMap(its, func(it *cloudprovider.InstanceType, _ int) (string, bool) {
-			return it.Name, len(it.Offerings.Available()) > 0
+			return it.Name, len(it.Offerings.Launchable()) > 0
 		}))
 	}
 	require.ElementsMatch(t, []string{"n2-standard-4", "n4-standard-4"}, available("hyperdisk-balanced"))
@@ -2176,5 +2203,13 @@ func TestListDisablesOfferingsOfRejectedDiskTypes(t *testing.T) {
 	p.unavailableOfferings.MarkDiskTypeRejected(ctx, "n2", "hyperdisk-balanced", time.Hour)
 
 	require.Equal(t, []string{"n4-standard-4"}, available("hyperdisk-balanced"))
+	its, err := p.List(ctx, &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{Disks: []v1alpha1.Disk{{Boot: true, SizeGiB: 50, Category: "hyperdisk-balanced"}}}})
+	require.NoError(t, err)
+	for _, it := range its {
+		for _, offering := range it.Offerings {
+			require.Equal(t, it.Name != "n2-standard-4", offering.Compatible,
+				"a disk the machine type rejects is a NodeClass incompatibility, not capacity that may return")
+		}
+	}
 	require.Equal(t, []string{"n2-standard-4"}, available("pd-balanced"), "node classes with other disks keep the machine type")
 }

@@ -19,6 +19,7 @@ package cloudprovider
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -313,6 +314,54 @@ func TestIsImageDrifted(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			require.Equal(t, tt.want, cp.isImageDrifted(tt.nodeClaim, tt.nodeClass))
+		})
+	}
+}
+
+// TestGetDriftStatus protects that core ignores a status it cannot validate and then keeps the Drifted condition as
+// it is, so every outcome must be an explicit NotDrifted or ReplaceNode.
+func TestGetDriftStatus(t *testing.T) {
+	t.Parallel()
+
+	pool := &karpv1.NodePool{ObjectMeta: metav1.ObjectMeta{Name: "pool"}, Spec: karpv1.NodePoolSpec{Template: karpv1.NodeClaimTemplate{Spec: karpv1.NodeClaimTemplateSpec{
+		NodeClassRef: &karpv1.NodeClassReference{Group: "karpenter.k8s.gcp", Kind: "GCENodeClass", Name: "default"},
+	}}}}
+	poolWithoutClass := pool.DeepCopy()
+	poolWithoutClass.Spec.Template.Spec.NodeClassRef = nil
+	terminating := nodeClass("abc")
+	terminating.DeletionTimestamp = &metav1.Time{Time: time.Now()}
+	terminating.Finalizers = []string{"karpenter.k8s.gcp/termination"}
+	claim := func(hash string) *karpv1.NodeClaim {
+		nc := nodeClaim(hash)
+		nc.Labels = map[string]string{karpv1.NodePoolLabelKey: "pool"}
+		return nc
+	}
+
+	for _, tc := range []struct {
+		name   string
+		client reproClient
+		claim  *karpv1.NodeClaim
+		want   karpcloudprovider.DriftStatus
+	}{
+		{"NodeClaim without a NodePool", reproClient{}, nodeClaim("abc"), karpcloudprovider.NotDrifted},
+		{"NodePool is gone", reproClient{nodePoolNotFound: true}, claim("abc"), karpcloudprovider.NotDrifted},
+		{"NodePool without a NodeClass reference", reproClient{nodePool: poolWithoutClass}, claim("abc"), karpcloudprovider.NotDrifted},
+		{"NodeClass is gone", reproClient{nodePool: pool, nodeClassNotFound: true}, claim("abc"), karpcloudprovider.NotDrifted},
+		{"NodeClass is terminating", reproClient{nodePool: pool, nodeClass: terminating}, claim("old"), karpcloudprovider.NotDrifted},
+		{"NodeClass unchanged", reproClient{nodePool: pool, nodeClass: nodeClass("abc")}, claim("abc"), karpcloudprovider.NotDrifted},
+		{
+			"NodeClass changed is replaced",
+			reproClient{nodePool: pool, nodeClass: nodeClass("new")}, claim("old"),
+			karpcloudprovider.DriftStatus{Action: karpcloudprovider.ReplaceNode, Reason: NodeClassDrift},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			provider := New(tc.client, reproEvents{}, reproTypes{}, nil, nil)
+			got, err := provider.GetDriftStatus(context.Background(), tc.claim)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, got)
+			require.NoError(t, got.Validate())
 		})
 	}
 }

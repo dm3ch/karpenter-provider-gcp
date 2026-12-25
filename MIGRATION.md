@@ -63,6 +63,18 @@ No configuration change is required.
 
 The controller now reuses the metadata it reads from the bootstrap source pool's instance template for 30 seconds per pool, and concurrent launches share one lookup. A node launched within 30 seconds after GKE changes the template, for example after a node pool upgrade or a credential rotation, can get the earlier metadata, including the earlier cluster CA certificate. This affects every cluster, but no action is required: the next launch after the 30 seconds reads the current template. If you rotate credentials, wait 30 seconds before you rely on new nodes to carry the rotated CA. Failed lookups are not cached, and existing nodes are not changed or replaced. See [Bootstrap pool selection](docs/bootstrap-pool.md).
 
+### Karpenter core v1.16: repair budgets, offerings, metrics and DRA startup check
+
+This release embeds karpenter-core v1.16. Its NodePool CRD defaults `spec.disruption.budgets[].reasons` to `Empty`, `Drifted` and `Underutilized`, so a budget with no `reasons` no longer applies to `Unhealthy` (node repair). This reverses the [core v1.15](#karpenter-core-v115-node-repair-and-disruption-metrics) behavior, where such a budget, including an all-reason `nodes: "0"`, also limited repair. The controller alone does not change this: upgrading the CRD does, and stored NodePools take the default when they are read.
+
+- **Affected:** NodePools with `NodeRepair` enabled (and `legacyNodeRepair` off) that rely on a budget without `reasons`, typically `nodes: "0"`, to hold back repair. Repairs they held back can now proceed once the CRD is upgraded.
+- **Before upgrading the CRD:** add `reasons: [Unhealthy]` to a budget that must limit repair, for example `nodes: "0"` with `reasons: [Unhealthy]`. Budgets that only list `Empty`, `Drifted` and `Underutilized` are unchanged. See [Node repair](docs/node-repair.md#interaction-with-disruption-budgets).
+- **Only if you enable `terminateFirstDrift` or `terminateFirstRepair`:** machine types the NodeClass cannot launch (no usable image yet, or a disk category the machine type rejects) are now reported as incompatible, not just unavailable. A static NodePool whose types are all incompatible is held back from drift and repair, with a `DisruptionBlocked` event about full capacity reservations, instead of being replaced first. Resolve the NodeClass image or disk problem. Nothing changes with the gates off.
+- **Metrics:** core no longer emits the deprecated generic `operator_status_condition_*` and `operator_termination_*` metrics. The `method` label of the cloud provider metrics reports `GetDriftStatus` instead of `IsDrifted`. Update dashboards and alerts that use them.
+- **Clusters that set `controller.settings.ignoreDRARequests: false`** now fail at startup, with an explanatory error, unless the API server serves `resource.k8s.io/v1` (Kubernetes 1.34 and later). The default, `true`, is unaffected.
+
+No new Kubernetes RBAC or GCP IAM permissions are required. Existing nodes are not changed.
+
 ## v0.9.0
 
 ### Upgrading from v0.8.0 or earlier: CSR approval is restricted

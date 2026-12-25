@@ -375,7 +375,7 @@ func runCreateScenario(t *testing.T, config createConfig) createResult { //nolin
 	ctx := karpopts.ToContext(context.Background(), &karpopts.Options{})
 	ctx = gcpoptions.ToContext(ctx, &gcpoptions.Options{VMMemoryOverheadPercent: .07})
 	mt := &computepb.MachineType{Name: lo.ToPtr("n2d-standard-4"), GuestCpus: lo.ToPtr[int32](4), MemoryMb: lo.ToPtr[int32](16384)}
-	off := corecloud.Offerings{&corecloud.Offering{Available: true, Price: 1, Requirements: scheduling.NewRequirements(scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-a"), scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand))}}
+	off := corecloud.Offerings{&corecloud.Offering{Available: true, Compatible: true, Price: 1, Requirements: scheduling.NewRequirements(scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-a"), scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand))}}
 	nclass := &v1alpha1.GCENodeClass{ObjectMeta: metav1.ObjectMeta{Name: "default"}, Spec: v1alpha1.GCENodeClassSpec{LocalSsdMode: config.mode, Disks: []v1alpha1.Disk{{Boot: true, SizeGiB: 100}}, ServiceAccount: "node@test"}, Status: v1alpha1.GCENodeClassStatus{Images: []v1alpha1.Image{{SourceImage: "projects/test/global/images/cos", KubernetesVersion: "1.35.8-gke.1796000"}}}}
 	nclass.StatusConditions().SetTrue(v1alpha1.ConditionTypeImagesReady)
 	nclass.StatusConditions().SetTrue(v1alpha1.ConditionTypeNodePoolTemplateReady)
@@ -443,7 +443,7 @@ func runCreateScenario(t *testing.T, config createConfig) createResult { //nolin
 	if config.podCount != "" {
 		setRequiredInstanceAndCountAffinity(app, mt.GetName(), config.podCount)
 	}
-	s := corescheduling.NewScheduler(ctx, kc, []*karpv1.NodePool{pool}, cluster, nil, topo, its, daemons, reproEvents{}, clock.RealClock{}, nil, nil)
+	s := corescheduling.NewScheduler(ctx, kc, []*karpv1.NodePool{pool}, cluster, nil, topo, its, daemons, reproEvents{}, clock.RealClock{}, nil, nil, nil, nil)
 	results, err := s.Solve(ctx, []*corev1.Pod{app})
 	require.NoError(t, err)
 	result.appError = results.PodErrors[app]

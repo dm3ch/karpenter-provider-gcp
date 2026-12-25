@@ -74,8 +74,9 @@ func imageAwareInstanceType(name, arch, gpuCount string) *karpcloudprovider.Inst
 func launchableInstanceType(name, arch, gpuCount string) *karpcloudprovider.InstanceType {
 	instanceType := imageAwareInstanceType(name, arch, gpuCount)
 	instanceType.Offerings = karpcloudprovider.Offerings{&karpcloudprovider.Offering{
-		Available: true,
-		Price:     1,
+		Available:  true,
+		Compatible: true,
+		Price:      1,
 		Requirements: scheduling.NewRequirements(
 			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-a"),
 			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand),
@@ -127,8 +128,15 @@ func TestGetInstanceTypesRequiresUsableImages(t *testing.T) {
 			require.True(t, it.Offerings.HasCompatible(catalog[idx].Offerings[0].Requirements),
 				"core drift checks require offering identity even when capacity is unavailable")
 		}
-		available := lo.Filter(got, func(it *karpcloudprovider.InstanceType, _ int) bool { return len(it.Offerings.Available()) > 0 })
-		return lo.Map(available, func(it *karpcloudprovider.InstanceType, _ int) string { return it.Name })
+		launchable := lo.Filter(got, func(it *karpcloudprovider.InstanceType, _ int) bool { return len(it.Offerings.Launchable()) > 0 })
+		for _, it := range got {
+			if len(it.Offerings.Launchable()) == 0 {
+				for _, offering := range it.Offerings {
+					require.False(t, offering.Compatible, "a type the NodeClass cannot launch until it resolves an image must not look like a lack of capacity")
+				}
+			}
+		}
+		return lo.Map(launchable, func(it *karpcloudprovider.InstanceType, _ int) string { return it.Name })
 	}
 
 	for _, tc := range []struct {
@@ -173,7 +181,7 @@ func TestGetInstanceTypesRequiresUsableImages(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, it := range catalog {
-			require.Len(t, it.Offerings.Available(), 1, "the shared catalog must not be mutated")
+			require.Len(t, it.Offerings.Launchable(), 1, "the shared catalog must not be mutated")
 		}
 	})
 }

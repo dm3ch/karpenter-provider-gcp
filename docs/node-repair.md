@@ -14,7 +14,7 @@ controller:
 
 ## How it works
 
-With karpenter-core v1.15, repair is a voluntary disruption method. Once a monitored condition has remained unhealthy beyond its toleration, Karpenter checks the NodePool disruption budget and replacement feasibility. If replacement capacity is needed, it initializes the replacement before deleting the unhealthy NodeClaim.
+Since karpenter-core v1.15, repair is a voluntary disruption method. Once a monitored condition has remained unhealthy beyond its toleration, Karpenter checks the NodePool disruption budget and replacement feasibility. If replacement capacity is needed, it initializes the replacement before deleting the unhealthy NodeClaim.
 
 GCP repair policies use replacement, not in-place reboot. They retain a zero termination-grace bound: after replacement staging, termination is forceful rather than waiting for normal PodDisruptionBudget or pod drain completion. Budgeted admission does not imply graceful draining.
 
@@ -51,7 +51,7 @@ The four NPD conditions are set by [GKE Node Problem Detector](https://cloud.goo
 
 ## Interaction with disruption budgets
 
-Modern repair uses the `Unhealthy` disruption reason. A budget without `reasons` applies to repair as well as consolidation and drift; an all-reason `nodes: "0"` budget blocks repair of initialized nodes. The most restrictive matching budget wins: adding an `Unhealthy` budget does not override that block. Repair of registered but uninitialized nodes does not consume this budget.
+Modern repair uses the `Unhealthy` disruption reason. Since karpenter-core v1.16, a budget without `reasons` defaults to `Empty`, `Drifted` and `Underutilized`, so it does not limit repair. Add `Unhealthy` to a budget's `reasons` for it to apply to repair: `nodes: "0"` with `reasons: [Unhealthy]` blocks repair of initialized nodes. The most restrictive matching budget wins, and a budget that lists every reason, including `Unhealthy`, still applies to repair. Repair of registered but uninitialized nodes does not consume this budget. See the [migration guide](../MIGRATION.md) when upgrading from a release that used core v1.15.
 
 For example, block consolidation and drift while permitting one repair at a time:
 

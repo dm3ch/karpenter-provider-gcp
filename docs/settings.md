@@ -28,7 +28,7 @@ controller:
 
 ### Terminate-first disruption (Alpha)
 
-`terminateFirstDrift` and `terminateFirstRepair` permit a static NodePool at its node limit to delete the affected node before refilling capacity. This can temporarily reduce available capacity. Dynamic NodePools require reserved-capacity support for terminate-first fallback; GCP does not yet implement it ([#239](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/239)). These gates do not bypass disruption budgets or provide a general on-demand/Spot quota workaround. `terminateFirstRepair` is ignored when NodeRepair is disabled or legacy repair is enabled.
+`terminateFirstDrift` and `terminateFirstRepair` permit a static NodePool at its node limit to delete the affected node before refilling capacity. This can temporarily reduce available capacity. Dynamic NodePools require reserved-capacity support for terminate-first fallback; GCP does not yet implement it ([#239](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/239)). These gates do not bypass disruption budgets or provide a general on-demand/Spot quota workaround. `terminateFirstRepair` is ignored when NodeRepair is disabled or legacy repair is enabled. A static NodePool whose machine types the GCENodeClass cannot launch, because it has no usable image yet or Compute Engine refused a disk category (see [Pinning a disk type](examples/advanced.md#pinning-a-disk-type)), is held back from delete-first drift and repair, with a `DisruptionBlocked` event about full capacity reservations, instead of being replaced first.
 
 ### Pod deletion-cost management (Alpha)
 
@@ -61,7 +61,7 @@ These options configure the controller's runtime behavior.
 
 ### Legacy node repair
 
-Modern repair respects NodePool budgets and the Node's `karpenter.sh/do-not-repair` veto, and stages replacements before deletion. `legacyNodeRepair: true` restores forceful repair without those admission controls. Conditions and tolerations are unchanged. See [Node repair](node-repair.md) and the [migration guide](../MIGRATION.md).
+Modern repair respects NodePool budgets that list the `Unhealthy` reason (budgets without `reasons` do not apply to repair) and the Node's `karpenter.sh/do-not-repair` veto, and stages replacements before deletion. `legacyNodeRepair: true` restores forceful repair without those admission controls. Conditions and tolerations are unchanged. See [Node repair](node-repair.md) and the [migration guide](../MIGRATION.md).
 
 Native in-place reboot is not supported; current GCP repair policies always replace nodes. Reboot support is tracked in [#681](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/681).
 
@@ -102,7 +102,7 @@ Dynamic Resource Allocation (DRA) is a Kubernetes API for requesting and sharing
 
 Karpenter ignores DRA requests during scheduling simulations by default (`controller.settings.ignoreDRARequests: true`). This preserves scheduling behavior for clusters without DRA drivers, the common case on GKE.
 
-Set `ignoreDRARequests` to `false` only when the cluster has DRA drivers installed and runs workloads that schedule against `ResourceClaim`s. When disabled, Karpenter registers the upstream device-allocation controller and accounts for already-published in-cluster DRA device availability. The GCP provider does not yet publish instance-type DRA device templates for provisioning new accelerator nodes ([#524](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/524)).
+Set `ignoreDRARequests` to `false` only when the cluster has DRA drivers installed and runs workloads that schedule against `ResourceClaim`s. The controller exits at startup unless the API server serves `resource.k8s.io/v1` (Kubernetes 1.34 and later). When disabled, Karpenter registers the upstream device-allocation controller and accounts for already-published in-cluster DRA device availability. The GCP provider does not yet publish instance-type DRA device templates for provisioning new accelerator nodes ([#524](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/524)).
 
 ```yaml
 controller:
