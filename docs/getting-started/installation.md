@@ -108,6 +108,8 @@ helm upgrade karpenter "${CHARTS_REPOSITORY}/karpenter" --install --version "$CH
 
 Public GHCR packages support anonymous pulls; no registry login or `helm repo add` is needed. Chart versions omit the leading `v` used in controller image tags. Use the same explicit chart version for both releases; select `X.Y.Z-rc.N` explicitly to test a release candidate. The same GHCR locations apply to all release versions.
 
+The chart runs the controller with the built-in `system-cluster-critical` PriorityClass and creates the ResourceQuota that GKE requires for it in `karpenter-system`, so no extra setup is needed, with or without Google Managed Service for Prometheus. To use another class, see [Controller PriorityClass](../settings.md#controller-priorityclass).
+
 ## Step 3 — Bind Workload Identity
 
 Allow the Karpenter Kubernetes service account to impersonate the GCP service account:

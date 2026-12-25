@@ -109,7 +109,7 @@ serviceMonitor:
 | controller.image.repository | string | `"ghcr.io/karpenter-gcp/karpenter-provider-gcp"` |  |
 | controller.image.tag | string | `""` | Overrides the chart's appVersion if set (defaults to `.Chart.AppVersion`) |
 | controller.metrics.port | int | `8080` |  |
-| controller.priorityClassName | string | `"gmp-critical"` |  |
+| controller.priorityClassName | string | `"system-cluster-critical"` | PriorityClass for the controller pod; an empty string omits it. GKE admits system-cluster-critical outside kube-system only with the ResourceQuota that `resourceQuota` creates. |
 | controller.replicaCount | int | `2` |  |
 | controller.resources.requests.cpu | string | `"500m"` |  |
 | controller.resources.requests.memory | string | `"500Mi"` |  |
@@ -160,6 +160,8 @@ serviceMonitor:
 | podDisruptionBudget.minAvailable | int | `1` | Minimum number of available pods. Used when maxUnavailable is not set. |
 | podLabels | object | `{}` |  |
 | podSecurityContext | object | <pre lang="yaml">runAsNonRoot: true<br>seccompProfile:<br>  type: RuntimeDefault</pre> | Security context applied at the pod level. |
+| resourceQuota.enabled | bool | `true` | Create the ResourceQuota that GKE requires for system-node-critical and system-cluster-critical pods outside kube-system. Set to false when you install into kube-system, manage the quota yourself, or use another PriorityClass. |
+| resourceQuota.pods | integer | `nil` | Maximum number of pods in the release namespace that may use those PriorityClasses. Unset by default: the quota then only admits such pods and limits none. |
 | securityContext | object | <pre lang="yaml">allowPrivilegeEscalation: false<br>capabilities:<br>  drop:<br>    - ALL<br>readOnlyRootFilesystem: true<br>runAsNonRoot: true<br>seccompProfile:<br>  type: RuntimeDefault</pre> | Security context applied to the karpenter container. |
 | serviceAccount.annotations | object | `{}` | Annotations to add to the service account |
 | serviceAccount.automount | bool | `true` | Automatically mount a ServiceAccount's API credentials? |

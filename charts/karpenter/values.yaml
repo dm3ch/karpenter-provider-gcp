@@ -62,6 +62,13 @@ podDisruptionBudget:
   # Maximum number of unavailable pods. When set, takes precedence over minAvailable.
   maxUnavailable: null
 
+resourceQuota:
+  # Create the ResourceQuota that GKE requires for system-node-critical and system-cluster-critical pods outside kube-system. Set to false when you install into kube-system, manage the quota yourself, or use another PriorityClass.
+  enabled: true
+  # +docs:type=integer
+  # Maximum number of pods in the release namespace that may use those PriorityClasses. Unset by default: the quota then only admits such pods and limits none.
+  pods: null
+
 serviceMonitor:
   # Specifies whether a ServiceMonitor should be created.
   enabled: false
@@ -94,7 +101,8 @@ controller:
     # Overrides the chart's appVersion if set (defaults to `.Chart.AppVersion`)
     tag: ""
     pullPolicy: IfNotPresent
-  priorityClassName: gmp-critical
+  # PriorityClass for the controller pod; an empty string omits it. GKE admits system-cluster-critical outside kube-system only with the ResourceQuota that `resourceQuota` creates.
+  priorityClassName: system-cluster-critical
   terminationGracePeriodSeconds: 30
   env: []
   resources:
