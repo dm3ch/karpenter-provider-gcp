@@ -50,6 +50,7 @@ The provider registers these controllers next to the core Karpenter controllers.
 | `nodeclass/*`                                                         | Resolve each `GCENodeClass`'s images, subnets and cluster facts into its status, compute its drift hash and handle its deletion.                      |
 | `nodepooltemplate`                                                    | Select the GKE node pool used as bootstrap source, and create a minimal fallback pool when none is eligible. See [Bootstrap pool](bootstrap-pool.md). |
 | `providers/instancetype`, `providers/pricing`, `gcecustommachinetype` | Keep the machine type catalog, prices and registered custom machine shapes up to date.                                                                |
+| `providers/instancetype/capacity`                                     | Read the memory capacity registered nodes report and use it for later launches of that instance type and image.                                       |
 | `csr`                                                                 | Approve kubelet client certificate requests for Karpenter nodes. See [CSR approval](security/csr-approval.md).                                        |
 | `nodecreation`                                                        | Create the `Node` object for an enrolled `NodeClaim` when the cluster uses control-plane node creation. See [Node creation](node-creation.md).        |
 | `nodeclaim/garbagecollection`                                         | Delete GCE instances that belong to this cluster but have no `NodeClaim`, after a grace period.                                                       |
@@ -65,6 +66,7 @@ The provider registers these controllers next to the core Karpenter controllers.
 3. The provider fetches the node's Kubernetes release hashes and configure scripts from Google-hosted storage, verifies the scripts against the hashes, renders the bootstrap metadata and creates the VM with the node service account selected by `GCENodeClass` or the controller settings.
 4. The VM boots and its kubelet submits a client certificate request. The `csr` controller approves it only if the authenticated requester and the `NodeClaim` match.
 5. The kubelet registers the `Node`, or the `nodecreation` controller creates it. Core Karpenter then marks the `NodeClaim` registered and initialized.
+6. The controller records the memory capacity the `Node` reports and uses it, instead of the `VM_MEMORY_OVERHEAD_PERCENT` estimate, for later launches of the same instance type and boot image. The instance type comes from the `NodeClaim`, and a report above the machine type's memory or below 75% of it is ignored.
 
 ### Removing a node
 

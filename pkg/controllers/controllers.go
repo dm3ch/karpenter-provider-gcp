@@ -38,6 +38,7 @@ import (
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/nodecreation"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/nodepooltemplate"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/providers/instancetype"
+	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/providers/instancetype/capacity"
 	controllerspricing "github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/providers/pricing"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/controllers/telemetry"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/operator/options"
@@ -74,6 +75,7 @@ func NewController(
 		nodeclasstermination.NewController(kubeClient),
 		nodeclasshash.NewController(kubeClient),
 		instancetype.NewController(instanceTypeProvider),
+		capacity.NewController(kubeClient, instanceTypeProvider),
 		csr.NewController(kubernetesInterface, instanceProvider, gkeProvider),
 		controllerspricing.NewController(pricingProvider),
 		nodeclaimgc.NewController(kubeClient, cloudProvider),

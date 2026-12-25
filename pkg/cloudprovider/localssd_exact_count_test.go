@@ -107,6 +107,9 @@ func (p reproTypes) List(context.Context, *v1alpha1.GCENodeClass) ([]*corecloud.
 }
 func (p reproTypes) UpdateInstanceTypes(context.Context) error    { return nil }
 func (p reproTypes) GetMachineType(string) *computepb.MachineType { return p.machine }
+func (p reproTypes) UpdateInstanceTypeCapacityFromNode(context.Context, *corev1.Node, *karpv1.NodeClaim, *v1alpha1.GCENodeClass) error {
+	return nil
+}
 
 type reproGKE struct{}
 

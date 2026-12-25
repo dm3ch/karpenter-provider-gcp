@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+### Instance type memory follows what registered nodes report
+
+`VM_MEMORY_OVERHEAD_PERCENT` now estimates an instance type's memory only until a node of that type and boot image registers. After that, Karpenter uses the capacity the node reports, including from nodes registered before the upgrade, and computes percentage `evictionHard.memory.available` from it. If you raised the setting as a safety margin, that margin no longer applies to these types. `GCENodeClass`es that use the same image share the value, and the smallest one wins. No action is required, and existing nodes are not changed.
+
 ### New nodes carry the GKE provisioning and Spot labels
 
 New nodes get `cloud.google.com/gke-provisioning` (`spot` or `standard`), and Spot nodes get `cloud.google.com/gke-spot=true`, as GKE node pool nodes do. Both are now well-known labels: a pod or NodePool that selects one of them selects the capacity type. The label `gke-provisioning` without the prefix stays. Existing nodes do not get the labels until they are replaced. If no NodePool sets these labels, existing nodes are not changed, replaced or marked as drifted. See [GKE Spot labels](docs/examples/advanced.md#gke-spot-labels).

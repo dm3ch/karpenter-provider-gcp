@@ -164,7 +164,7 @@ controller:
     # The GCP cluster name.
     clusterName: ""
     # +docs:type=float
-    # The VM memory overhead as a percent that will be subtracted from the total memory for all instance types. The value of `0.075` equals to 7.5%.
+    # The VM memory overhead as a percent that will be subtracted from the total memory for all instance types until a node of the same instance type and image reports its real capacity. The value of `0.075` equals to 7.5%.
     vmMemoryOverheadPercent: 0.065
     # The maximum length of a batch window. The longer this is, the more pods we can consider for provisioning at one
     # time which usually results in fewer but larger nodes.

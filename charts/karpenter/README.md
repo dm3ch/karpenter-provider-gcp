@@ -132,7 +132,7 @@ serviceMonitor:
 | controller.settings.stockoutTTL | string | `""` | How long an instance type, zone and capacity type stays unavailable after a launch fails with ZONE_RESOURCE_POOL_EXHAUSTED (e.g. `2m`). Leave empty for the controller default of 5m. Must be positive. Corresponds to the STOCKOUT_TTL env var. |
 | controller.settings.telemetry | bool | `false` | Send anonymized resource totals and Spot interruption events to CloudPilot AI. Off by default. See docs/settings.md#telemetry for exactly what is sent. Corresponds to the TELEMETRY env var. |
 | controller.settings.unsupportedConfigurationTTL | string | `""` | How long an instance type, zone and capacity type stays unavailable after GCE reports the zone does not support the requested configuration (e.g. `6h`). Leave empty for the controller default of 1h. Must be positive. Corresponds to the UNSUPPORTED_CONFIGURATION_TTL env var. |
-| controller.settings.vmMemoryOverheadPercent | float | `0.065` | The VM memory overhead as a percent that will be subtracted from the total memory for all instance types. The value of `0.075` equals to 7.5%. |
+| controller.settings.vmMemoryOverheadPercent | float | `0.065` | The VM memory overhead as a percent that will be subtracted from the total memory for all instance types until a node of the same instance type and image reports its real capacity. The value of `0.075` equals to 7.5%. |
 | controller.strategy.rollingUpdate.maxUnavailable | int | `1` |  |
 | controller.terminationGracePeriodSeconds | int | `30` |  |
 | controller.tolerations | list | `[]` |  |

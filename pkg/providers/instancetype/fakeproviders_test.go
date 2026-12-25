@@ -80,6 +80,7 @@ func newTestProvider() *DefaultProvider {
 		},
 		unavailableOfferings:     unavailableofferings.NewUnavailableOfferings(),
 		staticInstanceTypesCache: cache.New(StaticInstanceTypesCacheTTL, staticInstanceTypesCacheCleanup),
+		discoveredCapacityCache:  cache.New(discoveredCapacityCacheTTL, staticInstanceTypesCacheCleanup),
 		cm:                       pretty.NewChangeMonitor(),
 	}
 }

@@ -38,6 +38,7 @@ import (
 	"github.com/samber/lo"
 	"google.golang.org/api/iterator"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/sets"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/log"
@@ -49,6 +50,7 @@ import (
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis/v1alpha1"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/auth"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/gke"
+	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/imagefamily"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/offerings/unavailableofferings"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/pricing"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/utils/localssd"
@@ -59,6 +61,8 @@ const (
 	// Dynamic offerings are injected on each List call and are not stored here.
 	StaticInstanceTypesCacheTTL     = 30 * time.Hour
 	staticInstanceTypesCacheCleanup = time.Minute
+	discoveredCapacityCacheTTL      = 60 * 24 * time.Hour
+	minDiscoveredMemoryPercent      = 75
 )
 
 // ZoneData contains information about a GCE zone and its availability
@@ -74,6 +78,7 @@ type Provider interface {
 	UpdateInstanceTypes(ctx context.Context) error
 	// GetMachineType returns a cached GCE machine type, if present.
 	GetMachineType(name string) *computepb.MachineType
+	UpdateInstanceTypeCapacityFromNode(ctx context.Context, node *corev1.Node, nodeClaim *karpv1.NodeClaim, nodeClass *v1alpha1.GCENodeClass) error
 }
 
 type DefaultProvider struct {
@@ -104,6 +109,8 @@ type DefaultProvider struct {
 
 	staticInstanceTypesCache   *cache.Cache
 	muStaticInstanceTypesCache sync.Mutex
+
+	discoveredCapacityCache *cache.Cache
 }
 
 type staticInstanceType struct {
@@ -131,6 +138,7 @@ func NewDefaultProvider(ctx context.Context, authOptions *auth.Credential, prici
 		gkeProvider:              gkeProvider,
 		kubeClient:               kubeClient,
 		staticInstanceTypesCache: cache.New(StaticInstanceTypesCacheTTL, staticInstanceTypesCacheCleanup),
+		discoveredCapacityCache:  cache.New(discoveredCapacityCacheTTL, staticInstanceTypesCacheCleanup),
 		instanceTypesOfferings:   make(map[string]sets.Set[string]),
 		firstRefreshDone:         make(chan struct{}),
 		unavailableOfferings:     unavailableOfferingsCache,
@@ -179,7 +187,87 @@ func (p *DefaultProvider) List(ctx context.Context, nodeClass *v1alpha1.GCENodeC
 		return nil, err
 	}
 
-	return p.injectOfferings(ctx, staticInstanceTypes, zones, nodeClass.Status.Images), nil
+	return p.injectOfferings(ctx, staticInstanceTypes, zones, nodeClass), nil
+}
+
+func (p *DefaultProvider) UpdateInstanceTypeCapacityFromNode(ctx context.Context, node *corev1.Node, nodeClaim *karpv1.NodeClaim, nodeClass *v1alpha1.GCENodeClass) error {
+	instanceType := nodeClaim.Labels[corev1.LabelInstanceTypeStable]
+	observed := node.Status.Capacity[corev1.ResourceMemory]
+	if instanceType == "" || observed.IsZero() || nodeClaim.Status.ImageID == "" {
+		log.FromContext(ctx).V(1).Info("skipping memory capacity discovery, the instance type, memory report or boot image is missing",
+			"node", node.Name, "nodeClaim", nodeClaim.Name, "instanceType", instanceType, "imageID", nodeClaim.Status.ImageID, "memory", observed.String())
+		return nil
+	}
+	// An empty list means the image controller has not resolved the images (yet, or
+	// again). Nodes that are already registered raise no further event, so the report
+	// is retried instead of dropped.
+	if len(nodeClass.Status.Images) == 0 {
+		return fmt.Errorf("nodeclass %s has no resolved images", nodeClass.Name)
+	}
+	image, ok := lo.Find(nodeClass.Status.Images, func(image v1alpha1.Image) bool {
+		return imagefamily.SameImage(nodeClaim.Status.ImageID, image.SourceImage)
+	})
+	if !ok {
+		log.FromContext(ctx).V(1).Info("skipping memory capacity discovery, the boot image is not in the NodeClass status",
+			"node", node.Name, "nodeClaim", nodeClaim.Name, "nodeClass", nodeClass.Name, "imageID", nodeClaim.Status.ImageID)
+		return nil
+	}
+	plausible, err := p.isPlausibleMemory(ctx, instanceType, observed)
+	if err != nil {
+		return err
+	}
+	if !plausible {
+		log.FromContext(ctx).V(1).Info("ignoring implausible memory capacity", "instanceType", instanceType, "node", node.Name, "memory", observed.String())
+		return nil
+	}
+	key := discoveredCapacityKey(instanceType, image.SourceImage)
+	if cached, ok := p.discoveredCapacityCache.Get(key); ok {
+		smallest := cached.(resource.Quantity)
+		if observed.Cmp(smallest) >= 0 {
+			p.discoveredCapacityCache.SetDefault(key, smallest)
+			return nil
+		}
+	}
+	p.discoveredCapacityCache.SetDefault(key, observed.DeepCopy())
+	log.FromContext(ctx).V(1).Info("discovered memory capacity", "instanceType", instanceType, "image", image.SourceImage, "memory", observed.String())
+	return nil
+}
+
+func (p *DefaultProvider) isPlausibleMemory(ctx context.Context, instanceType string, observed resource.Quantity) (bool, error) {
+	if err := p.waitForInstanceTypes(ctx); err != nil {
+		return false, err
+	}
+	p.muInstanceTypesInfo.RLock()
+	defer p.muInstanceTypesInfo.RUnlock()
+	if err := p.validateState(); err != nil {
+		return false, err
+	}
+	machineType, ok := p.instanceTypesByName[instanceType]
+	if !ok {
+		return false, fmt.Errorf("instance type %s not found", instanceType)
+	}
+	machineMemory := int64(machineType.GetMemoryMb()) * 1024 * 1024
+	return observed.Value() <= machineMemory && observed.Value() >= machineMemory*minDiscoveredMemoryPercent/100, nil
+}
+
+func (p *DefaultProvider) applyDiscoveredCapacity(it *cloudprovider.InstanceType, nodeClass *v1alpha1.GCENodeClass) {
+	image, ok := imagefamily.FindImage(nodeClass.Status.Images, it.Requirements)
+	if !ok {
+		return
+	}
+	cached, ok := p.discoveredCapacityCache.Get(discoveredCapacityKey(it.Name, image.SourceImage))
+	if !ok {
+		return
+	}
+	discovered := cached.(resource.Quantity)
+	memory := discovered.DeepCopy()
+	it.Capacity[corev1.ResourceMemory] = memory
+	storage := it.Capacity[corev1.ResourceEphemeralStorage]
+	it.Overhead.EvictionThreshold = evictionThreshold(&memory, &storage, it.Overhead.EvictionThreshold, nodeClass.Spec.KubeletConfiguration)
+}
+
+func discoveredCapacityKey(instanceType, sourceImage string) string {
+	return instanceType + "|" + sourceImage
 }
 
 // waitForInstanceTypes blocks List until the first refresh finishes, successfully or not.
@@ -261,7 +349,7 @@ func newStaticInstanceTypeVariants(ctx context.Context, mt *computepb.MachineTyp
 	return static, true
 }
 
-func (p *DefaultProvider) injectOfferings(ctx context.Context, staticInstanceTypes []staticInstanceType, zones []string, images []v1alpha1.Image) []*cloudprovider.InstanceType {
+func (p *DefaultProvider) injectOfferings(ctx context.Context, staticInstanceTypes []staticInstanceType, zones []string, nodeClass *v1alpha1.GCENodeClass) []*cloudprovider.InstanceType {
 	instanceTypes := []*cloudprovider.InstanceType{}
 	for _, cached := range staticInstanceTypes {
 		instanceType := cached.instanceType.Name
@@ -273,12 +361,13 @@ func (p *DefaultProvider) injectOfferings(ctx context.Context, staticInstanceTyp
 
 		requirements := computeRequirements(cached.machineType, offerings, p.authOptions.Region, cached.ssdCount, cached.gpuSharing)
 		static := cached.instanceType
-		if cached.densityAware != nil && usesDensityAwareReservation(images, requirements) {
+		if cached.densityAware != nil && usesDensityAwareReservation(nodeClass.Status.Images, requirements) {
 			static = cached.densityAware
 		}
 		it := static.DeepCopy()
 		it.Offerings = offerings
 		it.Requirements = requirements
+		p.applyDiscoveredCapacity(it, nodeClass)
 		instanceTypes = append(instanceTypes, it)
 	}
 	return instanceTypes
