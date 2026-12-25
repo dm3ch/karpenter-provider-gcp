@@ -567,7 +567,11 @@ disks:
 
 An explicit category makes disk performance and cost more predictable, but it is only compatible with machine families that support that disk type. Disks that set `provisionedIOPS` or `provisionedThroughput` require an explicit compatible `category`.
 
-The NodePool `disk-type.gke.io/*` requirements described above constrain which instance types Karpenter selects; they do not select the boot disk type. Combine them with an explicit `category` to keep machine selection compatible with the fixed disk type. For the full `disks[]` field specification, see the [GCENodeClass reference](../reference/gcenodeclass.md).
+When a boot or data disk sets `category`, Karpenter does not offer instance types that cannot attach that disk type, because Compute Engine rejects those launches. If none of the instance types a NodePool allows can attach the category, the NodePool cannot provision nodes. Machine families without known disk compatibility data are not filtered.
+
+Compute Engine attaches Hyperdisk Balanced to C2D, E2, N1, N2, and N2D only in projects that Google has [enabled for it](https://docs.cloud.google.com/compute/docs/disks/hyperdisks). No API reports this enablement, so Karpenter still offers these families for `hyperdisk-balanced` disks. If Compute Engine refuses a disk at launch, Karpenter tries the next instance type and skips the refused combination for `UNSUPPORTED_CONFIGURATION_TTL` (default `1h`). It skips the whole machine family for Hyperdisk Balanced on these families, and only the machine type for other refusals. See [Launch failure backoff](../settings.md#launch-failure-backoff).
+
+The NodePool `disk-type.gke.io/*` requirements described above constrain which instance types Karpenter selects; they do not select the boot disk type. For the full `disks[]` field specification, see the [GCENodeClass reference](../reference/gcenodeclass.md).
 
 ### Available disk-type labels
 

@@ -367,6 +367,7 @@ When Karpenter cannot provision an instance due to insufficient capacity (Spot o
 
 - Stockout (`ZONE_RESOURCE_POOL_EXHAUSTED`): `STOCKOUT_TTL`, default 5 minutes.
 - Unsupported configuration (`configuration_availability` or `MACHINE_TYPE_UNSUPPORTED`): `UNSUPPORTED_CONFIGURATION_TTL`, default 1 hour.
+- Disk type refused (`<category> disk type cannot be used by <machine type> machine type`): `UNSUPPORTED_CONFIGURATION_TTL`, default 1 hour. Karpenter skips that disk type on the machine type, or on its machine family for Hyperdisk Balanced, in every zone. See [Pinning a disk type](examples/advanced.md#pinning-a-disk-type).
 - IP space exhaustion (`IP_SPACE_EXHAUSTED`): `IP_SPACE_EXHAUSTED_TTL`, default 30 seconds.
 
 Karpenter skips these cached entries during zone selection, allowing the TTL to expire naturally so zones can recover and become available again.
