@@ -77,6 +77,23 @@
       "additionalProperties": true,
       "description": "Security context applied to the karpenter container."
     },
+    "resourceQuota": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Create a ResourceQuota that admits pods using system-node-critical or system-cluster-critical in the release namespace, as GKE requires outside kube-system.",
+          "default": true
+        },
+        "pods": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum number of pods in the release namespace that may use those PriorityClasses.",
+          "default": 1000
+        }
+      }
+    },
     "podDisruptionBudget": {
       "type": "object",
       "additionalProperties": false,
@@ -217,8 +234,8 @@
         },
         "priorityClassName": {
           "type": "string",
-          "description": "PriorityClass for the controller pod.",
-          "default": "gmp-critical"
+          "description": "PriorityClass for the controller pod. Set to an empty string to omit it.",
+          "default": "system-cluster-critical"
         },
         "terminationGracePeriodSeconds": {
           "type": "integer",

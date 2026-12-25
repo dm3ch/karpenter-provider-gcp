@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+### Controller PriorityClass defaults to `system-cluster-critical`
+
+`controller.priorityClassName` now defaults to `system-cluster-critical` instead of `gmp-critical`, and the chart creates a ResourceQuota (`karpenter-critical-pods` for a release named `karpenter`) in the release namespace, because GKE admits `system-*-critical` pods outside `kube-system` only when one exists. The controller no longer depends on Google Managed Service for Prometheus, whose operator creates `gmp-critical`. Anyone who installs the chart with the default class is affected: `helm upgrade` rolls the controller Deployment, and the pods run at priority 2000000000 instead of 1000000000. No action is required, and existing nodes are not changed.
+
+Check these things before upgrading:
+
+- **Your own `controller.priorityClassName`**: it still applies. The ResourceQuota is only needed for `system-node-critical` and `system-cluster-critical`; set `resourceQuota.enabled=false` if you use another class, install into `kube-system`, or manage the quota yourself.
+- **Whoever runs `helm upgrade`** needs permission to create a ResourceQuota in the release namespace. If you keep `gmp-critical`, set `controller.priorityClassName=gmp-critical` and `resourceQuota.enabled=false`.
+- **Clusters that created `gmp-critical` by hand** can delete it once nothing uses it; the chart no longer references it.
+
+See [Controller PriorityClass](docs/settings.md#controller-priorityclass).
+
 ### Instance type memory follows what registered nodes report
 
 `VM_MEMORY_OVERHEAD_PERCENT` now estimates an instance type's memory only until a node of that type and boot image registers. After that, Karpenter uses the capacity the node reports, including from nodes registered before the upgrade, and computes percentage `evictionHard.memory.available` from it. If you raised the setting as a safety margin, that margin no longer applies to these types. `GCENodeClass`es that use the same image share the value, and the smallest one wins. No action is required, and existing nodes are not changed.
