@@ -56,7 +56,7 @@ jobs:
       # setup-ko authenticates to GHCR using GITHUB_TOKEN.
       - uses: ko-build/setup-ko@v0.10
 
-      - uses: sigstore/cosign-installer@v4.1.3
+      - uses: sigstore/cosign-installer@v4.1.4
         with:
           cosign-release: v3.1.3
 
@@ -141,7 +141,7 @@ jobs:
         with:
           version: v4.3.0
 
-      - uses: oras-project/setup-oras@v2.0.4
+      - uses: oras-project/setup-oras@v2.0.5
         with:
           version: 1.3.6
 
@@ -171,7 +171,7 @@ jobs:
 
       - name: Import chart signing key
         id: gpg
-        uses: crazy-max/ghaction-import-gpg@v7.0.0
+        uses: crazy-max/ghaction-import-gpg@v7.1.0
         with:
           gpg_private_key: ${{ secrets.HELM_SIGNING_KEY_BASE64 }}
           passphrase: ${{ secrets.HELM_SIGNING_KEY_PASSPHRASE }}
