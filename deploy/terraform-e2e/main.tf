@@ -35,4 +35,5 @@ module "cluster" {
   deletion_protection           = false
   datapath_provider             = var.datapath_provider
   cloud_observability_enabled   = var.cloud_observability_enabled
+  vpa_enabled                   = var.vpa_enabled
 }

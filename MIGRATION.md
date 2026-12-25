@@ -75,6 +75,8 @@ This release embeds karpenter-core v1.16. Its NodePool CRD defaults `spec.disrup
 
 Two new alpha feature gates, both off by default, are available as `controller.featureGates.nodePoolDriftBackoff` and `controller.featureGates.predictionEnabled` (VPA-informed node sizing). Enabling `predictionEnabled` also grants the controller read access to `verticalpodautoscalers` and `jobs`; custom RBAC must grant it too. See [Settings](docs/settings.md#feature-gates).
 
+The [Terraform module](deploy/terraform/README.md#vertical-pod-autoscaling) has a new `vpa_enabled` input, `false` by default, that enables GKE vertical Pod autoscaling, which `predictionEnabled` needs for the `VerticalPodAutoscaler` CRD. Leaving it unset changes nothing.
+
 No new Kubernetes RBAC or GCP IAM permissions are required unless you enable `predictionEnabled`. Existing nodes are not changed.
 
 ## v0.9.0

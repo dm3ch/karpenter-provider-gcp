@@ -8,6 +8,7 @@ prefix                      = "karpenter-e2e"
 controller_role_id          = "karpenter_controller"
 datapath_provider           = "ADVANCED_DATAPATH"
 cloud_observability_enabled = false
+vpa_enabled                 = true # the vpa e2e suite needs the VerticalPodAutoscaler CRD
 system_machine_type         = "n2-standard-2"
 release_channel             = "REGULAR"
 min_master_version          = "1.37" # STABLE does not offer 1.37 yet
