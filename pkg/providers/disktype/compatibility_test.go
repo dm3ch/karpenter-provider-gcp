@@ -139,3 +139,15 @@ func TestLabelsForFamilyReturnsCopy(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "true", labelsAgain["disk-type.gke.io/pd-balanced"])
 }
+
+func TestNeedsEnablement(t *testing.T) {
+	t.Parallel()
+
+	for _, instanceType := range []string{"c2d-standard-2", "e2-small", "n1-standard-1", "n2-custom-4-8192", "n2d-standard-2"} {
+		require.True(t, NeedsEnablement(instanceType, "hyperdisk-balanced"), instanceType)
+		require.False(t, NeedsEnablement(instanceType, "hyperdisk-ml"), instanceType)
+	}
+	for _, instanceType := range []string{"c2-standard-4", "g2-standard-4", "n4-standard-2", "t2d-standard-1", ""} {
+		require.False(t, NeedsEnablement(instanceType, "hyperdisk-balanced"), instanceType)
+	}
+}

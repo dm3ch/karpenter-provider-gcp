@@ -616,6 +616,10 @@ func (p *DefaultProvider) createWithCapacityType(ctx context.Context, nodeClass 
 	var errs []error
 	// try all instance types, if one is available, use it
 	for _, instanceType := range instanceTypes {
+		if err := p.rejectedDiskTypeError(nodeClass, instanceType.Name); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		instance, zone, err := p.tryCreateInstance(ctx, nodeClass, nodeClaim, instanceType, capacityType, *attemptedZones, freeIPs)
 		if zone != "" && !lo.Contains(*attemptedZones, zone) {
 			*attemptedZones = append(*attemptedZones, zone)
@@ -760,22 +764,30 @@ func (p *DefaultProvider) createInstanceWithPodRanges(ctx context.Context, nodeC
 			continue
 		}
 
-		retryable := true
-		switch {
-		case result.insufficientCapacity && isQuotaExceeded(result.details):
-			err = p.markQuotaExceeded(ctx, instanceType, zone, capacityType, result.details)
-		case result.insufficientCapacity:
-			err = p.markInsufficientCapacity(ctx, instanceType.Name, zone, capacityType, result.details)
-			// Other instance types share the subnet, so stop once all ranges are exhausted.
-			retryable = !exhausted
-		}
-		log.FromContext(ctx).Error(err, result.failureMessage, "instanceType", instanceType.Name, "zone", zone)
-		retryable, err = handleResourceNotReadyError(err, retryable)
-		retryable, err = handleBootDiskTooSmallError(err, retryable)
+		retryable, err := p.handleInsertFailure(ctx, instanceType, zone, capacityType, result, err)
 		return nil, "", retryable, err
 	}
 
 	return nil, "", true, fmt.Errorf("no pod secondary ranges available")
+}
+
+// handleInsertFailure records what a failed insert says about the instance type and reports whether another
+// instance type is worth trying.
+func (p *DefaultProvider) handleInsertFailure(ctx context.Context, instanceType *cloudprovider.InstanceType, zone, capacityType string, result instanceInsertResult, err error) (bool, error) {
+	retryable := true
+	switch {
+	case isDiskTypeRejected(err):
+		err = p.markDiskTypeRejected(ctx, instanceType.Name, err)
+	case result.insufficientCapacity && isQuotaExceeded(result.details):
+		err = p.markQuotaExceeded(ctx, instanceType, zone, capacityType, result.details)
+	case result.insufficientCapacity:
+		err = p.markInsufficientCapacity(ctx, instanceType.Name, zone, capacityType, result.details)
+		// Other instance types share the subnet, so stop once all ranges are exhausted.
+		retryable = !isIPSpaceExhausted(result.details)
+	}
+	log.FromContext(ctx).Error(err, result.failureMessage, "instanceType", instanceType.Name, "zone", zone)
+	retryable, err = handleResourceNotReadyError(err, retryable)
+	return handleBootDiskTooSmallError(err, retryable)
 }
 
 type instanceInsertResult struct {

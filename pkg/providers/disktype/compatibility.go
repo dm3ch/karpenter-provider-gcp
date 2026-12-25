@@ -134,6 +134,20 @@ func LabelsForInstanceType(instanceType string) (map[string]string, bool) {
 	return labels, ok
 }
 
+// NeedsEnablement reports whether GCE attaches the disk type to the machine family only in projects
+// that a Google account team enabled for it. No API reports the enablement, so only a launch can tell.
+// https://docs.cloud.google.com/compute/docs/disks/hyperdisks
+func NeedsEnablement(instanceType, diskType string) bool {
+	if diskType != "hyperdisk-balanced" {
+		return false
+	}
+	switch Family(instanceType) {
+	case "c2d", "e2", "n1", "n2", "n2d":
+		return true
+	}
+	return false
+}
+
 // SupportsDiskType reports whether instanceType can use the disk type,
 // using the same compatibility data and size restrictions as the node labels.
 // It is false for a machine family with no compatibility data.

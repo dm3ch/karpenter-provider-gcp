@@ -187,7 +187,9 @@ func (p *DefaultProvider) List(ctx context.Context, nodeClass *v1alpha1.GCENodeC
 		return nil, err
 	}
 
-	return p.injectOfferings(ctx, staticInstanceTypes, zones, nodeClass), nil
+	instanceTypes := p.injectOfferings(ctx, staticInstanceTypes, zones, nodeClass)
+	p.disableRejectedDiskTypes(instanceTypes, nodeClass)
+	return instanceTypes, nil
 }
 
 func (p *DefaultProvider) UpdateInstanceTypeCapacityFromNode(ctx context.Context, node *corev1.Node, nodeClaim *karpv1.NodeClaim, nodeClass *v1alpha1.GCENodeClass) error {
@@ -268,6 +270,22 @@ func (p *DefaultProvider) applyDiscoveredCapacity(it *cloudprovider.InstanceType
 
 func discoveredCapacityKey(instanceType, sourceImage string) string {
 	return instanceType + "|" + sourceImage
+}
+
+// disableRejectedDiskTypes makes the offerings of machine types unavailable when GCE recently refused to
+// attach one of the node class's disks to them.
+func (p *DefaultProvider) disableRejectedDiskTypes(instanceTypes []*cloudprovider.InstanceType, nodeClass *v1alpha1.GCENodeClass) {
+	for _, instanceType := range instanceTypes {
+		rejected := lo.SomeBy(nodeClass.Spec.Disks, func(disk v1alpha1.Disk) bool {
+			return disk.Category != "" && p.unavailableOfferings.IsDiskTypeRejected(instanceType.Name, string(disk.Category))
+		})
+		if !rejected {
+			continue
+		}
+		for _, offering := range instanceType.Offerings {
+			offering.Available = false
+		}
+	}
 }
 
 // waitForInstanceTypes blocks List until the first refresh finishes, successfully or not.

@@ -102,6 +102,12 @@ func NewStaticInstanceType(ctx context.Context, mt *computepb.MachineType, nodeC
 }
 
 func newStaticInstanceType(ctx context.Context, mt *computepb.MachineType, nodeClass *v1alpha1.GCENodeClass, ssdCount int, formula reservationFormula) *cloudprovider.InstanceType {
+	if category, ok := unsupportedDiskCategory(nodeClass, lo.FromPtr(mt.Name)); !ok {
+		// GCE rejects every launch of a machine type with a disk it cannot attach, so the
+		// type must not reach the scheduling catalog.
+		log.FromContext(ctx).V(1).Info("skipping instance type for disk category", "instanceType", lo.FromPtr(mt.Name), "category", category)
+		return nil
+	}
 	bootDiskSwap, err := ResolveBootDiskSwap(nodeClass, lo.FromPtr(mt.Name), int64(mt.GetMemoryMb()))
 	if err != nil {
 		// A machine whose boot disk or swap file cannot be resolved would

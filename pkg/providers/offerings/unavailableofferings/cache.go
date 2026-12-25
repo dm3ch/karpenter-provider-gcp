@@ -23,7 +23,10 @@ import (
 	"time"
 
 	"github.com/patrickmn/go-cache"
+	"github.com/samber/lo"
 	"sigs.k8s.io/controller-runtime/pkg/log"
+
+	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/disktype"
 )
 
 const (
@@ -85,6 +88,26 @@ func (u *UnavailableOfferings) MarkUnavailableWithTTL(ctx context.Context, unava
 // MarkUnavailable communicates recently observed temporary capacity shortages in the provided offerings
 func (u *UnavailableOfferings) MarkUnavailable(ctx context.Context, unavailableReason, instanceType, zone, capacityType string) {
 	u.MarkUnavailableWithTTL(ctx, unavailableReason, instanceType, zone, capacityType, DefaultTTL)
+}
+
+// MarkDiskTypeRejected records that GCE refused to attach diskType to machine, a machine type or a
+// machine family. It is separate from the offerings, which node classes with other disks can still use.
+func (u *UnavailableOfferings) MarkDiskTypeRejected(ctx context.Context, machine, diskType string, ttl time.Duration) {
+	log.FromContext(ctx).Info("Marking disk type as rejected", "machine", machine, "diskType", diskType, "ttl", ttl)
+	u.cache.Set(diskTypeKey(machine, diskType), struct{}{}, ttl)
+	atomic.AddUint64(&u.seqNum, 1)
+}
+
+// IsDiskTypeRejected reports whether GCE recently refused to attach diskType to instanceType or its family.
+func (u *UnavailableOfferings) IsDiskTypeRejected(instanceType, diskType string) bool {
+	return lo.SomeBy([]string{instanceType, disktype.Family(instanceType)}, func(machine string) bool {
+		_, found := u.cache.Get(diskTypeKey(machine, diskType))
+		return found
+	})
+}
+
+func diskTypeKey(machine, diskType string) string {
+	return fmt.Sprintf("disk-type:%s:%s", machine, diskType)
 }
 
 func (u *UnavailableOfferings) Flush() {
