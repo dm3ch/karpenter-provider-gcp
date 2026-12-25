@@ -866,7 +866,7 @@ func (p *DefaultProvider) getCapacityType(nodeClaim *karpv1.NodeClaim, instanceT
 }
 
 // hasAvailableOffering reports whether the NodeClaim allows capacityType and any
-// instance type has an available offering for it.
+// instance type has a launchable (available and compatible) offering for it.
 func hasAvailableOffering(nodeClaim *karpv1.NodeClaim, instanceTypes []*cloudprovider.InstanceType, capacityType string) bool {
 	requirements := scheduling.NewNodeSelectorRequirementsWithMinValues(nodeClaim.Spec.Requirements...)
 	if !requirements.Get(karpv1.CapacityTypeLabelKey).Has(capacityType) {
@@ -874,7 +874,7 @@ func hasAvailableOffering(nodeClaim *karpv1.NodeClaim, instanceTypes []*cloudpro
 	}
 	requirements[karpv1.CapacityTypeLabelKey] = scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, capacityType)
 	for _, instanceType := range instanceTypes {
-		for _, offering := range instanceType.Offerings.Available() {
+		for _, offering := range instanceType.Offerings.Launchable() {
 			if requirements.Compatible(offering.Requirements, scheduling.AllowUndefinedWellKnownLabels) == nil {
 				return true
 			}
@@ -884,15 +884,15 @@ func hasAvailableOffering(nodeClaim *karpv1.NodeClaim, instanceTypes []*cloudpro
 }
 
 func orderInstanceTypesByPrice(instanceTypes []*cloudprovider.InstanceType, requirements scheduling.Requirements) []*cloudprovider.InstanceType {
-	// Order instance types so that we get the cheapest instance types of the available offerings
+	// Order instance types so that we get the cheapest instance types of the launchable offerings
 	sort.Slice(instanceTypes, func(i, j int) bool {
 		iPrice := math.MaxFloat64
 		jPrice := math.MaxFloat64
-		if len(instanceTypes[i].Offerings.Available().Compatible(requirements)) > 0 {
-			iPrice = instanceTypes[i].Offerings.Available().Compatible(requirements).Cheapest().Price
+		if len(instanceTypes[i].Offerings.Launchable().Compatible(requirements)) > 0 {
+			iPrice = instanceTypes[i].Offerings.Launchable().Compatible(requirements).Cheapest().Price
 		}
-		if len(instanceTypes[j].Offerings.Available().Compatible(requirements)) > 0 {
-			jPrice = instanceTypes[j].Offerings.Available().Compatible(requirements).Cheapest().Price
+		if len(instanceTypes[j].Offerings.Launchable().Compatible(requirements)) > 0 {
+			jPrice = instanceTypes[j].Offerings.Launchable().Compatible(requirements).Cheapest().Price
 		}
 		if iPrice != jPrice {
 			return iPrice < jPrice
