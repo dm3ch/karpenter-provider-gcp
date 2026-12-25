@@ -17,6 +17,8 @@ Feature gates control opt-in or experimental behaviors. They are passed as a com
 | `TerminateFirstDrift`       | `controller.featureGates.terminateFirstDrift`       | `false` | Alpha  | Allows delete-first drift when replacement capacity cannot be staged in supported constrained pools.                                                                                           |
 | `TerminateFirstRepair`      | `controller.featureGates.terminateFirstRepair`      | `false` | Alpha  | Allows delete-first modern repair in supported constrained pools; requires NodeRepair and legacy mode off.                                                                                     |
 | `PodDeletionCostManagement` | `controller.featureGates.podDeletionCostManagement` | `false` | Alpha  | Manages pod-deletion-cost annotations to favor consolidation targets during ReplicaSet scale-down.                                                                                             |
+| `NodePoolDriftBackoff`      | `controller.featureGates.nodePoolDriftBackoff`      | `false` | Alpha  | Backs off drift disruption for a NodePool after its drift replacements fail to launch.                                                                                                         |
+| `PredictionEnabled`         | `controller.featureGates.predictionEnabled`         | `false` | Alpha  | Sizes nodes with VerticalPodAutoscaler recommendations; see [VPA-informed sizing](#vpa-informed-node-sizing-alpha).                                                                            |
 
 Example Helm override to enable `NodeRepair`:
 
@@ -33,6 +35,14 @@ controller:
 ### Pod deletion-cost management (Alpha)
 
 When `podDeletionCostManagement` is enabled, Karpenter manages `controller.kubernetes.io/pod-deletion-cost` annotations so ReplicaSet scale-down favors consolidation targets. Existing pod-deletion-cost annotations no longer influence Karpenter's disruption costs in this mode. The Helm chart grants Pod `patch` permission only when this gate is enabled; custom RBAC must grant it too.
+
+### Drift backoff (Alpha)
+
+When `nodePoolDriftBackoff` is enabled and a NodePool's drift replacements fail to launch, for example because of a stockout or quota error, Karpenter pauses drift disruption for that NodePool instead of repeatedly cycling its drifted nodes. Other disruption methods are not affected. The gate changes only karpenter-core behavior; it has no effect while nodes are not drifting.
+
+### VPA-informed node sizing (Alpha)
+
+When `predictionEnabled` is enabled, Karpenter sizes nodes during provisioning and disruption with the post-recreation resource requests recommended by a [VerticalPodAutoscaler](https://github.com/kubernetes/autoscaler/tree/master/vertical-pod-autoscaler), for pods owned by Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs or ReplicationControllers. Without the `VerticalPodAutoscaler` CRD, or without any VPA objects, it has no effect. The Helm chart grants `get`, `list` and `watch` on `verticalpodautoscalers` (`autoscaling.k8s.io`) and `jobs` (`batch`) only when this gate is enabled; custom RBAC must grant them too. Without that access, Karpenter cannot read VPAs and provisioning and disruption wait for them.
 
 ### CapacityBuffer (Alpha)
 

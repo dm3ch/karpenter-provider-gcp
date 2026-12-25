@@ -148,6 +148,16 @@ controller:
     # Manages pod-deletion-cost annotations so ReplicaSet scale-down prefers nodes targeted for consolidation.
     # When enabled, existing pod-deletion-cost annotations no longer influence Karpenter disruption costs.
     podDeletionCostManagement: false
+    # nodePoolDriftBackoff is ALPHA and is disabled by default.
+    # After a NodePool's drift replacements fail to launch (for example on a stockout or quota error),
+    # Karpenter backs off drift disruption for that NodePool instead of repeatedly cycling drifted nodes.
+    nodePoolDriftBackoff: false
+    # predictionEnabled is ALPHA and is disabled by default.
+    # Sizes nodes with VerticalPodAutoscaler recommendations for the requests pods have once Karpenter moves them.
+    # Applies to pods of Deployments, StatefulSets, DaemonSets, ReplicaSets, Jobs, CronJobs and ReplicationControllers.
+    # Without the VPA CRD it has no effect.
+    # Enabling it also grants the controller read access to VerticalPodAutoscalers and Jobs.
+    predictionEnabled: false
   # disableControllerWarmup controls whether controller sources (watches/informers) start
   # before leader election is won. Set to false to enable warmup, which pre-populates caches
   # and improves leader failover time. Default true matches karpenter-core default (warmup disabled).

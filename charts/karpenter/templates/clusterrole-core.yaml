@@ -56,6 +56,15 @@ rules:
   - apiGroups: ["certificates.k8s.io"]
     resources: ["certificatesigningrequests"]
     verbs: ["get", "list", "watch"]
+  {{- if .Values.controller.featureGates.predictionEnabled }}
+  # VPA-informed node sizing resolves each VerticalPodAutoscaler target through its pods' owners.
+  - apiGroups: ["autoscaling.k8s.io"]
+    resources: ["verticalpodautoscalers"]
+    verbs: ["get", "list", "watch"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch"]
+  {{- end }}
   # Write
   - apiGroups: [""]
     resources: ["events"]

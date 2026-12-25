@@ -352,6 +352,16 @@
               "type": "boolean",
               "description": "Manage pod-deletion-cost annotations for ReplicaSet scale-down (alpha).",
               "default": false
+            },
+            "nodePoolDriftBackoff": {
+              "type": "boolean",
+              "description": "Back off drift disruption for a NodePool after its drift replacements fail to launch (alpha).",
+              "default": false
+            },
+            "predictionEnabled": {
+              "type": "boolean",
+              "description": "Size nodes with VerticalPodAutoscaler recommendations (alpha). Grants read access to VerticalPodAutoscalers and Jobs.",
+              "default": false
             }
           }
         },
