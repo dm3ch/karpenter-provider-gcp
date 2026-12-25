@@ -90,7 +90,7 @@
           "type": "integer",
           "minimum": 1,
           "description": "Maximum number of pods in the release namespace that may use those PriorityClasses.",
-          "default": 1000
+          "default": 100
         }
       }
     },

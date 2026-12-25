@@ -65,8 +65,8 @@ podDisruptionBudget:
 resourceQuota:
   # Create the ResourceQuota that GKE requires for system-node-critical and system-cluster-critical pods outside kube-system. Set to false when you install into kube-system, manage the quota yourself, or use another PriorityClass.
   enabled: true
-  # Maximum number of pods in the release namespace that may use those PriorityClasses: the controller replicas, plus one per node when node-problem-detector is enabled.
-  pods: 1000
+  # Maximum number of pods in the release namespace that may use those PriorityClasses: the controller replicas, plus one per Spot node when node-problem-detector is enabled.
+  pods: 100
 
 serviceMonitor:
   # Specifies whether a ServiceMonitor should be created.

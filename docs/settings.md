@@ -257,19 +257,19 @@ controller:
 
 ## Controller PriorityClass
 
-The controller runs with `controller.priorityClassName: system-cluster-critical`, the same default as Karpenter on AWS and Azure. The class is built into Kubernetes, so it exists on every cluster and does not depend on Google Managed Service for Prometheus (GMP). Earlier chart versions defaulted to `gmp-critical`, which only the GMP operator creates; see [`MIGRATION.md`](https://github.com/karpenter-gcp/karpenter-provider-gcp/blob/main/MIGRATION.md).
+The controller runs with `controller.priorityClassName: system-cluster-critical`, the same default as Karpenter on AWS and Azure. The class is built into Kubernetes, so it exists on every cluster.
 
-GKE admits pods that use `system-node-critical` or `system-cluster-critical` outside `kube-system` only when the namespace has a ResourceQuota that selects that PriorityClass. Without it, the ReplicaSet reports `FailedCreate` with `insufficient quota to match these scopes: [{PriorityClass In [system-node-critical system-cluster-critical]}]` and no controller pod starts. The chart therefore creates the quota in the release namespace. It also covers `system-node-critical`, which the optional [node-problem-detector](spot-preemption.md#detector-configuration) subchart uses.
+GKE admits pods that use `system-node-critical` or `system-cluster-critical` outside `kube-system` only when the namespace has a ResourceQuota that selects that PriorityClass. Without it, the ReplicaSet reports `FailedCreate` with `insufficient quota to match these scopes: [{PriorityClass In [system-node-critical system-cluster-critical]}]` and no controller pod starts. The chart therefore creates the quota in the release namespace. It also covers `system-node-critical`, which the optional [node-problem-detector](spot-preemption.md#detector-configuration) subchart uses; that DaemonSet runs one pod per Spot node, so raise `resourceQuota.pods` above the number of Spot nodes if you enable it.
 
-| Helm value                     | Default                   | Description                                                                                                                                   |
-|--------------------------------|---------------------------|-----------------------------------------------------------------------------------------------------------------------------------------------|
-| `controller.priorityClassName` | `system-cluster-critical` | PriorityClass for the controller pods. An empty string omits the field.                                                                       |
-| `resourceQuota.enabled`        | `true`                    | Create the ResourceQuota that GKE requires for `system-*-critical` pods outside `kube-system`.                                                |
-| `resourceQuota.pods`           | `1000`                    | Maximum number of pods in the release namespace that may use those classes: controller replicas plus one per node with node-problem-detector. |
+| Helm value                     | Default                   | Description                                                                                                                                             |
+|--------------------------------|---------------------------|---------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `controller.priorityClassName` | `system-cluster-critical` | PriorityClass for the controller pods. An empty string omits the field.                                                                                 |
+| `resourceQuota.enabled`        | `true`                    | Create the ResourceQuota that GKE requires for `system-*-critical` pods outside `kube-system`.                                                          |
+| `resourceQuota.pods`           | `100`                     | Maximum number of pods in the release namespace that may use those classes: the controller replicas, plus one per Spot node with node-problem-detector. |
 
 ### Use a different PriorityClass
 
-Any PriorityClass works as long as it exists before the controller pods are created. On a cluster that does not run GMP, create your own and point the chart at it. Then `resourceQuota.enabled` can be `false`, because GKE restricts only the two `system-*-critical` classes, unless you also enable node-problem-detector, which uses `system-node-critical`. User-defined classes cannot start with `system-` or exceed a value of `1000000000`:
+Any PriorityClass works as long as it exists before the controller pods are created. For example, create your own and point the chart at it. Then `resourceQuota.enabled` can be `false`, because GKE restricts only the two `system-*-critical` classes, unless you also enable node-problem-detector, which uses `system-node-critical`. User-defined classes cannot start with `system-` or exceed a value of `1000000000`:
 
 ```sh
 kubectl apply -f - <<'EOF'
@@ -290,7 +290,7 @@ resourceQuota:
   enabled: false
 ```
 
-Keep `gmp-critical` only on clusters where GMP creates it, and do not create a class with that name yourself: GMP owns it. If you install into `kube-system`, or manage the ResourceQuota yourself, set `resourceQuota.enabled: false`. Setting `controller.priorityClassName` to an empty string runs the controller at the cluster's default priority, so a full cluster can leave it unschedulable. That is not recommended for production.
+If you install into `kube-system`, or manage the ResourceQuota yourself, set `resourceQuota.enabled: false`. Setting `controller.priorityClassName` to an empty string runs the controller at the cluster's default priority, so a full cluster can leave it unschedulable. That is not recommended for production.
 
 ## Additional Labels
 
