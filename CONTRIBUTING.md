@@ -31,6 +31,17 @@ These checks are not a complete legal audit. Unused module requirements, auxilia
 
 The organization automation App publishes Maintenance PRs and mirrors OWNERS approval as GitHub reviews. It cannot approve its own PRs; maintainers approve Maintenance PRs through GitHub Review. For fork PRs, use comment commands to update Prow approval because fork review events cannot access App credentials.
 
+## AI-assisted contributions
+
+AI tools may help you write a contribution, but you are the author and are responsible for it. This follows the [Kubernetes AI guidance](https://www.kubernetes.dev/docs/guide/pull-requests/#ai-guidance) and the [Linux Foundation Generative AI policy](https://www.linuxfoundation.org/legal/generative-ai).
+
+- Disclose AI use by ticking the AI box in **Special notes for your reviewer** of the PR description, and when filing issues or posting comments with AI-generated content.
+- Review, build and test the change before submitting it. Do not leave the first review of generated changes to maintainers. If you cannot explain why a change was made, the PR may be closed.
+- Answer review comments yourself, not with AI-generated replies.
+- Make sure generated content does not include third-party material you cannot license under this project's terms.
+- Do not add AI tools as co-author or use `Assisted-by`, `Co-developed-by` or similar commit trailers. Disclosure belongs in the PR description.
+- Keep PRs small and focused. Large generated or automatic edits are discouraged.
+
 ## Design Proposals
 
 For significant changes — architectural redesigns, new API fields, operator-visible behaviour changes, or multi-phase work — opening a proposal before writing code helps align on the approach early and produces a useful design record.

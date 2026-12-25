@@ -41,3 +41,5 @@ Fixes #
 - [ ] `MIGRATION.md` updated (or this PR changes nothing an operator can observe or must do after upgrading)
 
 #### Special notes for your reviewer:
+
+- [ ] AI tools were used to prepare this PR (see [AI-assisted contributions](https://github.com/karpenter-gcp/karpenter-provider-gcp/blob/main/CONTRIBUTING.md#ai-assisted-contributions)).
