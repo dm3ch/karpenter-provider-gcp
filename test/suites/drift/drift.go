@@ -18,6 +18,7 @@ package drift
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -57,7 +58,73 @@ var _ = Describe("Drift", Label("suite:drift"), func() {
 			InstanceTypes: []string{"n2-standard-2"},
 		})
 	}, SpecTimeout(30*time.Minute))
+
+	// Drift backoff: when every drift replacement fails to launch, core backs off drift disruption for the
+	// NodePool and leaves the drifted node and its workload alone, instead of cycling replacements.
+	It("should back off drift for a NodePool whose replacements fail to launch", func(ctx SpecContext) {
+		runDriftBackoffTest(ctx, environment.TestCase{
+			CapacityType:  karpv1.CapacityTypeOnDemand,
+			Arch:          karpv1.ArchitectureAmd64,
+			Families:      []string{"n2"},
+			InstanceTypes: []string{"n2-standard-2"},
+		})
+	}, SpecTimeout(driftBackoffTimeout+environment.ProvisioningTimeout))
 })
+
+// driftBackoffTimeout bounds how long the spec waits for the backoff: core only records a failed replacement once the
+// provider's launch retries end at LAUNCH_TIMEOUT (5 minutes by default) and the NodeClaim is deleted.
+const driftBackoffTimeout = 15 * time.Minute
+
+func runDriftBackoffTest(ctx context.Context, tc environment.TestCase) {
+	env.RequireFeatureGate(ctx, "NodePoolDriftBackoff")
+
+	prefix := environment.TestPrefix(tc.Arch, tc.CapacityType, "drift-backoff")
+	suffix := environment.UniqueSuffix()
+	name := prefix + "-" + suffix
+
+	GinkgoWriter.Printf("[setup] drift-backoff arch=%s capacityType=%s nodePool=%s\n",
+		tc.Arch, tc.CapacityType, name)
+
+	var firstNodeName string
+	DeferCleanup(func(ctx context.Context) {
+		env.DeleteDeployment(ctx, name)
+		env.DeleteNodePool(ctx, name)
+		env.DeleteNodeClass(ctx, name)
+		if firstNodeName != "" {
+			_ = env.WaitForNodeRemoval(ctx, firstNodeName)
+		}
+	})
+
+	env.CreateNodeClass(ctx, name, gcpv1alpha1.ImageFamilyContainerOptimizedOS)
+	env.WaitForNodeClassReady(ctx, name)
+	env.CreateNodePool(ctx, name, name, tc)
+	env.WaitForNodePoolReady(ctx, name)
+	env.CreateDeployment(ctx, name, name, name, tc.Arch)
+	env.WaitForNodeClaimLaunched(ctx, name)
+	firstPod := env.WaitForRunningPod(ctx, name)
+	Expect(firstPod.Spec.NodeName).NotTo(BeEmpty())
+	firstNodeName = firstPod.Spec.NodeName
+	poolUID := env.NodePoolUID(ctx, name)
+
+	// A service account that does not exist makes every launch fail with a permanent error that is not a lack of
+	// capacity, so the provider retries until LAUNCH_TIMEOUT and core then deletes the replacement NodeClaim. The
+	// same change drifts the running node, because the NodeClass hash covers spec.serviceAccount.
+	missing := fmt.Sprintf("karpenter-e2e-missing-%s@%s.iam.gserviceaccount.com", suffix, env.ProjectID)
+	GinkgoWriter.Printf("[drift] first node: %s; pointing the NodeClass at missing service account %s\n", firstNodeName, missing)
+	env.SetNodeClassServiceAccount(ctx, name, missing)
+
+	event := env.WaitForEvent(ctx, "", name, "DisruptionBackoff", driftBackoffTimeout)
+	Expect(event.InvolvedObject.UID).To(Equal(poolUID), "the backoff must be recorded against this NodePool")
+	Expect(event.Message).To(ContainSubstring("Drift disruption backing off"))
+	GinkgoWriter.Printf("[drift] backoff event: %s\n", event.Message)
+
+	// The failed replacement must not have cost the workload its node.
+	node, err := env.KubeClient.CoreV1().Nodes().Get(ctx, firstNodeName, metav1.GetOptions{})
+	Expect(err).NotTo(HaveOccurred(), "the drifted node must still exist")
+	Expect(node.DeletionTimestamp).To(BeNil())
+	pod := env.WaitForRunningPod(ctx, name)
+	Expect(pod.Spec.NodeName).To(Equal(firstNodeName), "the workload must stay on the drifted node while drift is backed off")
+}
 
 func runNodeClassDriftTest(ctx context.Context, tc environment.TestCase) {
 	prefix := environment.TestPrefix(tc.Arch, tc.CapacityType, "ncclass-drift")

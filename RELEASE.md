@@ -164,7 +164,7 @@ make e2e-tests \
   E2E_REGION=<REGION>
 ```
 
-`RELEASE_VERSION` switches `make e2e-deploy` into published-chart mode — it installs the selected version from GHCR OCI and selects the GHCR controller image repository, with no local image build. `make e2e-tests` needs the same `RELEASE_VERSION`; without it, the runner expects an `e2e-<commit>` controller image and fails. The same source is used for all release versions. All specs must pass before announcing.
+`RELEASE_VERSION` switches `make e2e-deploy` into published-chart mode — it installs the selected version from GHCR OCI and selects the GHCR controller image repository, with no local image build. `make e2e-tests` needs the same `RELEASE_VERSION`; without it, the runner expects an `e2e-<commit>` controller image and fails. Run both commands from the tag checkout: the deploy script, chart values and specs must come from the release commit. A newer checkout can pass values the published chart rejects, such as feature gates it does not define. The same source is used for all release versions. All specs must pass before announcing.
 
 ### 7. Announce
 

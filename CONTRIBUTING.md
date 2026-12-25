@@ -233,7 +233,7 @@ Terraform owns the cluster, VPC, subnet, Cloud Router/NAT, identities, IAM and A
 make e2e-deploy
 ```
 
-Builds the controller image with `ko` and runs `helm upgrade --install`. Before deploying, it removes only resources labeled `karpenter-e2e/owned=true` and the dedicated test namespace; inspect legacy unlabeled leftovers manually.
+Builds the controller image with `ko` and runs `helm upgrade --install`. The image, the chart and the specs of `make e2e-tests` all come from this checkout, so keep them on one commit. To test a published release instead, follow [RELEASE.md](RELEASE.md#6-validate-on-the-e2e-cluster) from that release's tag. Before deploying, it removes only resources labeled `karpenter-e2e/owned=true` and the dedicated test namespace; inspect legacy unlabeled leftovers manually.
 
 #### Run end-to-end tests
 

@@ -5,7 +5,8 @@
 #   RELEASE_VERSION unset  — build image from local source (ko) and deploy
 #                            from local chart files. Used for feature branches.
 #   RELEASE_VERSION=X.Y.Z  — install the published Helm chart at that version.
-#                            No local build. Used to validate published releases.
+#                            No local build. Used to validate published releases; run it
+#                            from that release's tag (RELEASE.md, step 6).
 #
 # Required env vars:
 #   E2E_PROJECT_ID                  GCP project ID
@@ -59,6 +60,8 @@ HELM_COMMON_ARGS=(
   --set controller.featureGates.nodeRepair=true
   --set controller.featureGates.nodeOverlay=true
   --set controller.featureGates.staticCapacity=true
+  --set controller.featureGates.nodePoolDriftBackoff=true
+  --set controller.featureGates.predictionEnabled=true
   --set "serviceAccount.annotations.iam\\.gke\\.io/gcp-service-account=${GSA_EMAIL}"
   --set controller.replicaCount=1
   --set credentials.enabled=false

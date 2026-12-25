@@ -43,6 +43,7 @@ import (
 	_ "github.com/karpenter-gcp/karpenter-provider-gcp/test/suites/repair"
 	_ "github.com/karpenter-gcp/karpenter-provider-gcp/test/suites/storage"
 	_ "github.com/karpenter-gcp/karpenter-provider-gcp/test/suites/threads-per-core"
+	_ "github.com/karpenter-gcp/karpenter-provider-gcp/test/suites/vpa"
 )
 
 func TestE2E(t *testing.T) {

@@ -35,6 +35,10 @@ The module requires the `hashicorp/google` provider `7.46.2`.
 
 `cloud_observability_enabled` (default `false`) controls GKE-managed Cloud Logging and Cloud Monitoring components and managed Prometheus. When disabled the cluster reports no logs or metrics and the managed Prometheus operator is not deployed; enable it, or run your own stack, when the deployment needs cluster telemetry. GKE addons keep their platform defaults.
 
+## Vertical Pod autoscaling
+
+`vpa_enabled` (default `false`) enables GKE vertical Pod autoscaling, which installs the `VerticalPodAutoscaler` CRD and the VPA recommender, updater and admission controller. Karpenter's `predictionEnabled` feature gate sizes nodes with VPA recommendations and needs the CRD. Changing the value updates the cluster in place.
+
 ## Datapath
 
 `datapath_provider` selects the cluster datapath and defaults to `ADVANCED_DATAPATH`: GKE Dataplane V2 routes Services with Cilium/eBPF instead of kube-proxy and always enforces NetworkPolicy. Set `LEGACY_DATAPATH` to keep the iptables datapath. GKE can only choose the datapath when it creates a cluster, so an existing cluster is replaced when this value changes — review the plan before applying to an installation that already exists.
