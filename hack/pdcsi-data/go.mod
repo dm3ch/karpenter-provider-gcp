@@ -2,9 +2,9 @@ module github.com/karpenter-gcp/karpenter-provider-gcp/hack/pdcsi-data
 
 go 1.27.5
 
-require sigs.k8s.io/gcp-compute-persistent-disk-csi-driver v1.29.1
+require sigs.k8s.io/gcp-compute-persistent-disk-csi-driver v1.30.0
 
 require (
-	cloud.google.com/go/compute/metadata v0.9.0 // indirect
-	golang.org/x/sys v0.49.0 // indirect
+	cloud.google.com/go/compute/metadata v0.10.0 // indirect
+	golang.org/x/sys v0.50.0 // indirect
 )

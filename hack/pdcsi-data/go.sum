@@ -1,8 +1,8 @@
-cloud.google.com/go/compute/metadata v0.9.0 h1:pDUj4QMoPejqq20dK0Pg2N4yG9zIkYGdBtwLoEkH9Zs=
-cloud.google.com/go/compute/metadata v0.9.0/go.mod h1:E0bWwX5wTnLPedCKqk3pJmVgCBSM6qQI1yTBdEb3C10=
+cloud.google.com/go/compute/metadata v0.10.0 h1:pyKMUQSwchgkIBBJGdILqQbs/BNJXqwSA7Ej6LAvvtY=
+cloud.google.com/go/compute/metadata v0.10.0/go.mod h1:rGFHRrIif570kSibjFTMbt6/4/tzgJWFGI/HVol4GIk=
 github.com/google/go-cmp v0.7.0 h1:wk8382ETsv4JYUZwIsn6YpYiWiBsYLSJiTsyBybVuN8=
 github.com/google/go-cmp v0.7.0/go.mod h1:pXiqmnSA92OHEEa9HXL2W4E7lf9JzCmGVUdgjX3N/iU=
-golang.org/x/sys v0.49.0 h1:XbzkgYJHdqh/8m2Uu0W/dQv8nktxx4BFHp1M0gROTXA=
-golang.org/x/sys v0.49.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
-sigs.k8s.io/gcp-compute-persistent-disk-csi-driver v1.29.1 h1:mWrIhp1EreNe2mq5cPaS0PMz+dJb7xx3NF2cV4yyQ/o=
-sigs.k8s.io/gcp-compute-persistent-disk-csi-driver v1.29.1/go.mod h1:qaADDEkKepcpm2Xa5Bruh5G5NXw9RiSc2D5lHgD/1UE=
+golang.org/x/sys v0.50.0 h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=
+golang.org/x/sys v0.50.0/go.mod h1:hNLxWAXmnKAxqDtdwIYC4bM9oQPEecfsnNMuSxOs3og=
+sigs.k8s.io/gcp-compute-persistent-disk-csi-driver v1.30.0 h1:nl3P07gONDS7NQBM6m08mJqfmcYoghdzmPukRzMIZhI=
+sigs.k8s.io/gcp-compute-persistent-disk-csi-driver v1.30.0/go.mod h1:SUSMbTpJ40L8lgKn9Wbx+imtGY3HPSVuRe06710Bm8I=
