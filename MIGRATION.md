@@ -73,7 +73,9 @@ This release embeds karpenter-core v1.16. Its NodePool CRD defaults `spec.disrup
 - **Metrics:** core no longer emits the deprecated generic `operator_status_condition_*` and `operator_termination_*` metrics. The `method` label of the cloud provider metrics reports `GetDriftStatus` instead of `IsDrifted`. Update dashboards and alerts that use them.
 - **Clusters that set `controller.settings.ignoreDRARequests: false`** now fail at startup, with an explanatory error, unless the API server serves `resource.k8s.io/v1` (Kubernetes 1.34 and later). The default, `true`, is unaffected.
 
-No new Kubernetes RBAC or GCP IAM permissions are required. Existing nodes are not changed.
+Two new alpha feature gates, both off by default, are available as `controller.featureGates.nodePoolDriftBackoff` and `controller.featureGates.predictionEnabled` (VPA-informed node sizing). Enabling `predictionEnabled` also grants the controller read access to `verticalpodautoscalers` and `jobs`; custom RBAC must grant it too. See [Settings](docs/settings.md#feature-gates).
+
+No new Kubernetes RBAC or GCP IAM permissions are required unless you enable `predictionEnabled`. Existing nodes are not changed.
 
 ## v0.9.0
 

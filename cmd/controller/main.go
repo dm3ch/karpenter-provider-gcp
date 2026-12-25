@@ -59,6 +59,8 @@ func main() {
 			clusterState,
 			op.InstanceTypeStore,
 			op.PredictionStore,
+			// Core runs it only when the PredictionEnabled feature gate is on.
+			corecontrollers.WithVPAPrediction(),
 		)...).
 		WithControllers(ctx, controllers.NewController(
 			ctx,
