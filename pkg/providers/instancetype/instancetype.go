@@ -272,8 +272,9 @@ func discoveredCapacityKey(instanceType, sourceImage string) string {
 	return instanceType + "|" + sourceImage
 }
 
-// disableRejectedDiskTypes makes the offerings of machine types unavailable when GCE recently refused to
-// attach one of the node class's disks to them.
+// disableRejectedDiskTypes makes the offerings of machine types unlaunchable when GCE recently refused to
+// attach one of the node class's disks to them. The node class, not capacity, is what cannot launch, so the
+// offerings are also incompatible.
 func (p *DefaultProvider) disableRejectedDiskTypes(instanceTypes []*cloudprovider.InstanceType, nodeClass *v1alpha1.GCENodeClass) {
 	for _, instanceType := range instanceTypes {
 		rejected := lo.SomeBy(nodeClass.Spec.Disks, func(disk v1alpha1.Disk) bool {
@@ -284,6 +285,7 @@ func (p *DefaultProvider) disableRejectedDiskTypes(instanceTypes []*cloudprovide
 		}
 		for _, offering := range instanceType.Offerings {
 			offering.Available = false
+			offering.Compatible = false
 		}
 	}
 }
@@ -476,6 +478,9 @@ func (p *DefaultProvider) createOffering(zone, capacityType string, price float6
 		Requirements: requirements,
 		Price:        price,
 		Available:    available,
+		// Core treats an offering as launchable only if it is Available and Compatible. Zones where the machine
+		// type is not offered never get an offering, so every offering emitted here can launch.
+		Compatible: true,
 	}
 }
 

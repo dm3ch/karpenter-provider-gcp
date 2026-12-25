@@ -70,10 +70,10 @@ func (f *fakeCloudProvider) Get(_ context.Context, _ string) (*karpv1.NodeClaim,
 func (f *fakeCloudProvider) GetInstanceTypes(_ context.Context, _ *karpv1.NodePool) ([]*cloudprovider.InstanceType, error) {
 	panic("not implemented")
 }
-func (f *fakeCloudProvider) IsDrifted(_ context.Context, _ *karpv1.NodeClaim) (cloudprovider.DriftReason, error) {
+func (f *fakeCloudProvider) GetDriftStatus(_ context.Context, _ *karpv1.NodeClaim) (cloudprovider.DriftStatus, error) {
 	panic("not implemented")
 }
-func (f *fakeCloudProvider) Reboot(_ context.Context, _ *karpv1.NodeClaim, _ string) error {
+func (f *fakeCloudProvider) Reboot(_ context.Context, _ *karpv1.NodeClaim, _ string, _ karpv1.DisruptionReason) error {
 	panic("not implemented")
 }
 func (f *fakeCloudProvider) GetSupportedNodeClasses() []status.Object { return nil }

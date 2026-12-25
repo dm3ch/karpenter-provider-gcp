@@ -55,7 +55,7 @@ var _ = Describe("NodeRepair", Label("suite:repair"), func() {
 				Arch:                karpv1.ArchitectureAmd64,
 				InstanceTypes:       []string{"n2-standard-2"},
 				ConsolidationPolicy: "WhenEmpty",
-				DisruptionBudgets:   []map[string]any{{"nodes": "0"}},
+				DisruptionBudgets:   []map[string]any{{"nodes": "0", "reasons": []any{"Unhealthy"}}},
 			})
 		}, SpecTimeout(nodeRepairTimeout+environment.ProvisioningTimeout))
 })
@@ -122,7 +122,7 @@ func runRepairTest(ctx context.Context, tc environment.TestCase) {
 		return !time.Now().Before(originalNode.CreationTimestamp.Add(5 * time.Minute))
 	}).WithTimeout(5 * time.Minute).WithPolling(environment.DefaultPollInterval).Should(BeTrue())
 
-	By("holding an eligible fault behind an all-reason zero budget")
+	By("holding an eligible fault behind a zero Unhealthy budget")
 	transitionTime := metav1.NewTime(time.Now().Add(-6 * time.Minute))
 
 	GinkgoWriter.Printf("patching KernelDeadlock=True on node %s (transitionTime=%s)\n",
