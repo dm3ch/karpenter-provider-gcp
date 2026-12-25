@@ -414,7 +414,7 @@ func TestMarkQuotaExceededMarksAllZonesForCapacityType(t *testing.T) {
 	c := cache.New(unavailableofferings.DefaultTTL, unavailableofferings.CleanupInterval)
 	p := &DefaultProvider{unavailableOfferings: unavailableofferings.NewUnavailableOfferingsWithCache(c)}
 	offering := func(zone, capacityType string) *cloudprovider.Offering {
-		return &cloudprovider.Offering{Available: true, Requirements: scheduling.NewRequirements(
+		return &cloudprovider.Offering{Available: true, Compatible: true, Requirements: scheduling.NewRequirements(
 			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, zone),
 			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, capacityType),
 		)}
@@ -1180,13 +1180,34 @@ func TestSelectZone_SpotReturnsICEWhenAllZonesUnavailable(t *testing.T) {
 
 func zonalOffering(capacityType, zone string) *cloudprovider.Offering {
 	return &cloudprovider.Offering{
-		Available: true,
-		Price:     1.0,
+		Available:  true,
+		Compatible: true,
+		Price:      1.0,
 		Requirements: scheduling.NewRequirements(
 			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, capacityType),
 			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, zone),
 		),
 	}
+}
+
+// Core launches only into offerings that are available and compatible with the NodeClass. The provider's own
+// launch decisions must agree, or it would try, and fail, to launch what core already rules out.
+func TestLaunchDecisionsIgnoreIncompatibleOfferings(t *testing.T) {
+	t.Parallel()
+
+	nodeClaim := &karpv1.NodeClaim{}
+	cheapButIncompatible := zonalOffering(karpv1.CapacityTypeOnDemand, "us-central1-a")
+	cheapButIncompatible.Price = 0.1
+	cheapButIncompatible.Compatible = false
+	incompatible := &cloudprovider.InstanceType{Name: "n2-standard-2", Offerings: cloudprovider.Offerings{cheapButIncompatible}}
+	launchable := &cloudprovider.InstanceType{Name: "n2-standard-4", Offerings: cloudprovider.Offerings{zonalOffering(karpv1.CapacityTypeOnDemand, "us-central1-a")}}
+
+	require.False(t, hasAvailableOffering(nodeClaim, []*cloudprovider.InstanceType{incompatible}, karpv1.CapacityTypeOnDemand),
+		"an offering the NodeClass cannot launch is no fallback capacity")
+	require.True(t, hasAvailableOffering(nodeClaim, []*cloudprovider.InstanceType{incompatible, launchable}, karpv1.CapacityTypeOnDemand))
+
+	ordered := orderInstanceTypesByPrice([]*cloudprovider.InstanceType{incompatible, launchable}, scheduling.NewRequirements())
+	require.Equal(t, "n2-standard-4", ordered[0].Name, "a cheaper but incompatible offering must not rank first")
 }
 
 // A cluster can span zones where a machine type is not offered. The instance type
@@ -2038,7 +2059,8 @@ func onDemandNodeClaim() *karpv1.NodeClaim {
 
 func spotOffering() *cloudprovider.Offering {
 	return &cloudprovider.Offering{
-		Available: true,
+		Available:  true,
+		Compatible: true,
 		Requirements: scheduling.NewRequirements(
 			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeSpot),
 		),
@@ -2047,7 +2069,8 @@ func spotOffering() *cloudprovider.Offering {
 
 func onDemandOffering() *cloudprovider.Offering {
 	return &cloudprovider.Offering{
-		Available: true,
+		Available:  true,
+		Compatible: true,
 		Requirements: scheduling.NewRequirements(
 			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand),
 		),
@@ -2189,7 +2212,7 @@ func spotAndOnDemandIT(name string, spotPrice, onDemandPrice float64) *cloudprov
 			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-a"),
 		)
 		requirements.Add(instancetype.GKEProvisioningRequirements(capacityType)...)
-		return &cloudprovider.Offering{Available: true, Price: price, Requirements: requirements}
+		return &cloudprovider.Offering{Available: true, Compatible: true, Price: price, Requirements: requirements}
 	}
 	it := makeNonGPUIT()
 	it.Name = name
@@ -2392,8 +2415,9 @@ func TestCreate_FallbackAdoptsSpotInstanceLeftByStockedOutInsert(t *testing.T) {
 	p.unavailableOfferings.MarkUnavailable(context.Background(), "test", "n2-standard-4", "us-central1-a", karpv1.CapacityTypeOnDemand)
 	it := spotAndOnDemandIT("n2-standard-4", 0.05, 0.2)
 	it.Offerings = append(it.Offerings, &cloudprovider.Offering{
-		Available: true,
-		Price:     0.2,
+		Available:  true,
+		Compatible: true,
+		Price:      0.2,
 		Requirements: scheduling.NewRequirements(
 			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand),
 			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-b"),
@@ -3490,8 +3514,9 @@ func makeVariant(name string, odPrice float64, ssdCount int, ephemeralGiB int64)
 		scheduling.NewRequirement(v1alpha1.LabelInstanceLocalSsdCount, corev1.NodeSelectorOpIn, fmt.Sprintf("%d", ssdCount)),
 	)
 	offering := &cloudprovider.Offering{
-		Available: true,
-		Price:     odPrice,
+		Available:  true,
+		Compatible: true,
+		Price:      odPrice,
 		Requirements: scheduling.NewRequirements(
 			scheduling.NewRequirement(karpv1.CapacityTypeLabelKey, corev1.NodeSelectorOpIn, karpv1.CapacityTypeOnDemand),
 			scheduling.NewRequirement(corev1.LabelTopologyZone, corev1.NodeSelectorOpIn, "us-central1-a"),
