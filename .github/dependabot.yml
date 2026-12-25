@@ -54,15 +54,6 @@ updates:
     # appear as //indirect in go.mod; allow indirect so the group can match them.
     allow:
       - dependency-type: "all"
-    # Hugo 0.166 requires glob v1, whose removed API still breaks mdox and Colly.
-    # Remove both ignores after https://github.com/gocolly/colly/pull/927 lands.
-    ignore:
-      - dependency-name: "github.com/gobwas/glob"
-        versions:
-          - ">= 1.0.0"
-      - dependency-name: "github.com/gohugoio/hugo"
-        versions:
-          - ">= 0.166.0"
     groups:
       dev-tools:
         patterns:
