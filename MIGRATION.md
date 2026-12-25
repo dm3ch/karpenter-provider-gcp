@@ -10,8 +10,8 @@
 
 Check these things before upgrading:
 
-- **Your own `controller.priorityClassName`**: it still applies. The ResourceQuota is only needed for `system-node-critical` and `system-cluster-critical`; set `resourceQuota.enabled=false` if you use another class, install into `kube-system`, or manage the quota yourself.
-- **Whoever runs `helm upgrade`** needs permission to create a ResourceQuota in the release namespace. If you keep `gmp-critical`, set `controller.priorityClassName=gmp-critical` and `resourceQuota.enabled=false`.
+- **Your own `controller.priorityClassName`**: it still applies. The ResourceQuota is only needed for `system-node-critical` and `system-cluster-critical`; set `resourceQuota.enabled=false` if you use another class, install into `kube-system`, or manage the quota yourself. If you also enable the optional node-problem-detector outside `kube-system`, keep the quota or create your own one for `system-node-critical`, which its pods use; without it GKE rejects them and early Spot preemption notices stop.
+- **Whoever runs `helm upgrade`** needs permission to create a ResourceQuota in the release namespace. If you keep `gmp-critical`, set `controller.priorityClassName=gmp-critical` and `resourceQuota.enabled=false`, with the same node-problem-detector exception.
 - **Clusters that created `gmp-critical` by hand** can delete it once nothing uses it; the chart no longer references it.
 
 See [Controller PriorityClass](docs/settings.md#controller-priorityclass).
