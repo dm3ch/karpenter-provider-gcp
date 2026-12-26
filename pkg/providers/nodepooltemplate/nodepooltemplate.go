@@ -25,6 +25,7 @@ import (
 	"sort"
 	"sync"
 
+	"golang.org/x/sync/singleflight"
 	"google.golang.org/api/compute/v1"
 	"google.golang.org/api/container/v1"
 	"google.golang.org/api/googleapi"
@@ -56,6 +57,10 @@ type DefaultProvider struct {
 	// lastTemplateName is the name of the instance template most recently resolved for
 	// sourcePoolName. Only used to log template rotations once instead of on every resolution.
 	lastTemplateName string
+	// sourceTemplate is the metadata most recently resolved for sourcePoolName.
+	sourceTemplate cachedSourceTemplate
+	// sourceTemplateFlight collapses concurrent resolutions into one.
+	sourceTemplateFlight singleflight.Group
 
 	computeService        *compute.Service
 	containerService      *container.Service

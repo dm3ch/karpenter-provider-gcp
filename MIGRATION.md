@@ -59,6 +59,10 @@ A `GCENodeClass` whose boot or data disks set a `category` (for example `pd-bala
 
 No configuration change is required.
 
+### Source pool metadata is reused for 30 seconds
+
+The controller now reuses the metadata it reads from the bootstrap source pool's instance template for 30 seconds per pool, and concurrent launches share one lookup. A node launched within 30 seconds after GKE changes the template, for example after a node pool upgrade or a credential rotation, can get the earlier metadata, including the earlier cluster CA certificate. This affects every cluster, but no action is required: the next launch after the 30 seconds reads the current template. If you rotate credentials, wait 30 seconds before you rely on new nodes to carry the rotated CA. Failed lookups are not cached, and existing nodes are not changed or replaced. See [Bootstrap pool selection](docs/bootstrap-pool.md).
+
 ## v0.9.0
 
 ### Upgrading from v0.8.0 or earlier: CSR approval is restricted

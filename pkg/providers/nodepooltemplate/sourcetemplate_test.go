@@ -24,7 +24,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
@@ -89,6 +91,10 @@ type sourceTemplateFake struct {
 	// That asymmetry is what lets a test tell "the chain gave up" apart from "the chain settled
 	// for whichever candidate happened to be readable".
 	templateGetStatus map[string]int
+	// nodePoolGets counts the node pool lookups that start each resolution.
+	nodePoolGets atomic.Int32
+	// holdNodePool, when set, blocks node pool lookups until it is closed.
+	holdNodePool chan struct{}
 }
 
 func (f *sourceTemplateFake) templateByName(name string) *compute.InstanceTemplate {
@@ -109,6 +115,10 @@ func (f *sourceTemplateFake) server(t *testing.T) *httptest.Server {
 
 		switch {
 		case strings.Contains(path, "/nodePools/"):
+			f.nodePoolGets.Add(1)
+			if f.holdNodePool != nil {
+				<-f.holdNodePool
+			}
 			if f.nodePool == nil {
 				w.WriteHeader(http.StatusNotFound)
 				return
@@ -579,4 +589,78 @@ func TestReadAll(t *testing.T) {
 		return url, nil
 	})
 	require.ErrorContains(t, err, "cannot read b")
+}
+
+func TestGetSourceTemplateMetadata_ReusesTheResolvedTemplate(t *testing.T) {
+	t.Parallel()
+
+	current := instanceTemplate("gke-current", testCluster, testPool, "2026-08-20T10:00:00.000-07:00")
+	fake := &sourceTemplateFake{
+		nodePool:  &container.NodePool{Name: testPool, InstanceGroupUrls: []string{migURL(testZone, "grp-a")}},
+		managers:  map[string]*compute.InstanceGroupManager{"grp-a": migOnTemplate(regionalTemplateURL("gke-current"))},
+		templates: []*compute.InstanceTemplate{current},
+		listOnly:  []*compute.InstanceTemplate{},
+	}
+	p := fake.provider(t)
+
+	first, err := p.GetSourceTemplateMetadata(context.Background())
+	require.NoError(t, err)
+	first.Items[0].Value = lo.ToPtr("changed by a caller")
+	second, err := p.GetSourceTemplateMetadata(context.Background())
+	require.NoError(t, err)
+
+	require.Equal(t, int32(1), fake.nodePoolGets.Load())
+	require.True(t, namesCluster(second, testCluster), "a caller's change must not reach the cache")
+
+	p.mu.Lock()
+	p.sourceTemplate.resolvedAt = time.Now().Add(-sourceTemplateTTL)
+	p.mu.Unlock()
+	_, err = p.GetSourceTemplateMetadata(context.Background())
+	require.NoError(t, err)
+	require.Equal(t, int32(2), fake.nodePoolGets.Load(), "an expired entry is resolved again")
+
+	p.mu.Lock()
+	p.sourcePoolName = "other-pool"
+	p.mu.Unlock()
+	_, _ = p.GetSourceTemplateMetadata(context.Background())
+	require.Equal(t, int32(3), fake.nodePoolGets.Load(), "a new source pool is resolved again")
+}
+
+func TestGetSourceTemplateMetadata_CancelledCallerLeavesTheSharedLookupRunning(t *testing.T) {
+	t.Parallel()
+
+	fake := &sourceTemplateFake{
+		nodePool:     &container.NodePool{Name: testPool, InstanceGroupUrls: []string{migURL(testZone, "grp-a")}},
+		managers:     map[string]*compute.InstanceGroupManager{"grp-a": migOnTemplate(regionalTemplateURL("gke-current"))},
+		templates:    []*compute.InstanceTemplate{instanceTemplate("gke-current", testCluster, testPool, "2026-08-20T10:00:00.000-07:00")},
+		holdNodePool: make(chan struct{}),
+	}
+	p := fake.provider(t)
+	release := sync.OnceFunc(func() { close(fake.holdNodePool) })
+	t.Cleanup(release)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	canceled := make(chan error, 1)
+	go func() {
+		_, err := p.GetSourceTemplateMetadata(ctx)
+		canceled <- err
+	}()
+	require.Eventually(t, func() bool { return fake.nodePoolGets.Load() == 1 }, 5*time.Second, time.Millisecond)
+
+	completed := make(chan error, 1)
+	go func() {
+		_, err := p.GetSourceTemplateMetadata(context.Background())
+		completed <- err
+	}()
+	cancel()
+	select {
+	case err := <-canceled:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "a canceled caller must not wait for the shared lookup")
+	}
+
+	release()
+	require.NoError(t, <-completed)
+	require.Equal(t, int32(1), fake.nodePoolGets.Load(), "both callers share one lookup")
 }
