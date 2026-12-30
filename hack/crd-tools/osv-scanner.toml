@@ -1,0 +1,15 @@
+# OSV-Scanner reads this file only for the go.mod in this directory. The OSV
+# job in .github/workflows/security.yaml honours it.
+
+[[IgnoredVulns]]
+id = "GHSA-fjhj-hvgg-j937"
+# Re-evaluate on expiry: drop the entry once OSV corrects the otlptrace range,
+# or stop ignoring it if a fixed otlptrace version is published.
+effectiveUntil = 2027-02-28
+reason = """\
+False positive from an open-ended advisory range. The advisory text says the \
+base otlptrace module was affected only through v1.2.0, because the retry \
+code moved into the exporter modules; the fixed otlptracegrpc v1.48.0 is \
+already in use. The flagged otlptrace v1.48.0 is the latest release, so no \
+fixed version exists. kubectl-validate is a CI-only CRD linter that configures \
+no trace exporter and ships in no image."""
