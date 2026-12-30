@@ -29,6 +29,7 @@ import (
 
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis/v1alpha1"
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/metadata"
+	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/bootstrap"
 )
 
 // Metadata/disk policy tests supply an already resolved launch; fetching and
@@ -55,6 +56,10 @@ type bootstrapFunc func(context.Context, string, string) (metadata.BootstrapRele
 
 func (f bootstrapFunc) Get(ctx context.Context, version, arch string) (metadata.BootstrapRelease, error) {
 	return f(ctx, version, arch)
+}
+
+func (bootstrapFunc) Crictl(context.Context, string, string) (bootstrap.CrictlBuild, error) {
+	return bootstrap.CrictlBuild{}, errors.New("unexpected crictl lookup")
 }
 
 func TestResolveLaunchImageUsesSelectedStatusReleaseAndArchitecture(t *testing.T) {

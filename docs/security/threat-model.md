@@ -73,7 +73,7 @@ A user with those permissions launches VMs with a chosen service account, networ
 
 The configure scripts and Kubernetes archives that nodes run are replaced, giving code execution on new nodes.
 
-- **Mitigations.** They come from Google-hosted storage over HTTPS, and the controller verifies the scripts against hashes and passes the archive hashes to the node.
+- **Mitigations.** They come from Google-hosted storage over HTTPS, and the controller verifies the scripts against hashes and passes the archive hashes, including the crictl archive hash, to the node.
 - **Status: accepted trust assumption.** The hashes come from the same origin as the artifacts, so this detects corruption and partial tampering, not a compromise of that storage. There is no independent signature check.
 
 ### T6: Bootstrap credentials exposed to workloads

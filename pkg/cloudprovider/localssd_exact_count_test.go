@@ -149,6 +149,10 @@ func (reproTemplate) GetSourceTemplateMetadata(context.Context) (*compute.Metada
 
 type reproBootstrap struct{}
 
+func (reproBootstrap) Crictl(context.Context, string, string) (bootstrap.CrictlBuild, error) {
+	return bootstrap.CrictlBuild{}, errors.New("unexpected crictl lookup")
+}
+
 func (reproBootstrap) Get(_ context.Context, version, arch string) (metadata.BootstrapRelease, error) {
 	return metadata.BootstrapRelease{Version: version, ServerBinaryURL: "test-server-" + arch, ServerBinaryHash: strings.Repeat("a", 128), ManifestsURL: "test-manifests", ManifestsHash: strings.Repeat("b", 128), ConfigureScript: "test configure", UserData: "test entrypoint"}, nil
 }

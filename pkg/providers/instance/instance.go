@@ -1422,6 +1422,11 @@ func (p *DefaultProvider) setupInstanceMetadata(ctx context.Context, sourceMetad
 	patchHugepagesKubeEnv(target, nodeClass)
 	patchSwapKubeEnv(target, nodeClass, swapGiB)
 	patchGPUSharingKubeEnv(target, nodeClass, isGPUInstance)
+	crictl, err := patchCrictlInstallable(ctx, target, nodeArchitecture(instanceType), p.bootstrapProvider)
+	if err != nil {
+		return nil, fmt.Errorf("resolving the crictl installable: %w", err)
+	}
+	logCrictlPatch(ctx, crictl, instanceType.Name)
 	if err := patchSysctlInstallableArg(target, nodeClass); err != nil {
 		return nil, err
 	}

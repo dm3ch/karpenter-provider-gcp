@@ -15,8 +15,9 @@ limitations under the License.
 */
 
 // Package bootstrap resolves the core bootstrap artifacts of an already selected
-// GKE release. It does not choose images or versions, read cluster credentials,
-// discover source templates, or manage node pools and instances.
+// GKE release, and checks which crictl builds GKE has published. It does not
+// choose images or versions, read cluster credentials, discover source
+// templates, or manage node pools and instances.
 package bootstrap
 
 import (
@@ -30,6 +31,7 @@ import (
 	"strings"
 	"time"
 
+	gocache "github.com/patrickmn/go-cache"
 	"golang.org/x/sync/singleflight"
 	"k8s.io/utils/lru"
 
@@ -47,19 +49,23 @@ var releasePattern = regexp.MustCompile(`^v?[1-9][0-9]*\.[0-9]+\.[0-9]+-gke\.[0-
 
 type Provider interface {
 	Get(context.Context, string, string) (metadata.BootstrapRelease, error)
+	// Crictl returns the published crictl build of a GKE version for an architecture,
+	// or an error wrapping ErrCrictlNotPublished.
+	Crictl(ctx context.Context, version, arch string) (CrictlBuild, error)
 }
 
 type DefaultProvider struct {
-	client   *http.Client
-	cache    *lru.Cache
-	requests singleflight.Group
+	client      *http.Client
+	cache       *lru.Cache
+	unpublished *gocache.Cache
+	requests    singleflight.Group
 }
 
 func NewDefaultProvider(client *http.Client) *DefaultProvider {
 	if client == nil {
 		client = http.DefaultClient
 	}
-	return &DefaultProvider{client: client, cache: lru.New(64)}
+	return &DefaultProvider{client: client, cache: lru.New(64), unpublished: gocache.New(unpublishedTTL, unpublishedTTL)}
 }
 
 // Get caches only complete, verified bundles. A release's URLs and scripts are
@@ -163,7 +169,7 @@ func (p *DefaultProvider) read(ctx context.Context, url string, limit int64) ([]
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("getting bootstrap artifact %s: HTTP %d", url, response.StatusCode)
+		return nil, &statusError{url: url, code: response.StatusCode}
 	}
 	body, err := io.ReadAll(io.LimitReader(response.Body, limit+1))
 	if err != nil {
@@ -173,4 +179,14 @@ func (p *DefaultProvider) read(ctx context.Context, url string, limit int64) ([]
 		return nil, fmt.Errorf("bootstrap artifact %s exceeds %d bytes", url, limit)
 	}
 	return body, nil
+}
+
+// statusError is a response other than 200 for a bootstrap artifact.
+type statusError struct {
+	url  string
+	code int
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("getting bootstrap artifact %s: HTTP %d", e.url, e.code)
 }

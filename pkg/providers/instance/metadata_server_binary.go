@@ -35,6 +35,14 @@ type launchImage struct {
 	Bootstrap   metadata.BootstrapRelease
 }
 
+// nodeArchitecture is the Kubernetes architecture of an instance type, amd64 when it names none.
+func nodeArchitecture(instanceType *cloudprovider.InstanceType) string {
+	if arch := instanceType.Requirements.Get(corev1.LabelArchStable).Any(); arch != "" {
+		return arch
+	}
+	return "amd64"
+}
+
 func (p *DefaultProvider) resolveLaunchImage(ctx context.Context, nodeClass *v1alpha1.GCENodeClass, instanceType *cloudprovider.InstanceType) (launchImage, error) {
 	image, found := imagefamily.FindImage(nodeClass.Status.Images, instanceType.Requirements)
 	if !found {
@@ -43,10 +51,7 @@ func (p *DefaultProvider) resolveLaunchImage(ctx context.Context, nodeClass *v1a
 	if image.KubernetesVersion == "" {
 		return launchImage{}, fmt.Errorf("resolved image has no kubernetesVersion; update CRDs and wait for GCENodeClass image reconciliation")
 	}
-	arch := instanceType.Requirements.Get(corev1.LabelArchStable).Any()
-	if arch == "" {
-		arch = "amd64"
-	}
+	arch := nodeArchitecture(instanceType)
 	release, err := p.bootstrapProvider.Get(ctx, image.KubernetesVersion, arch)
 	if err != nil {
 		return launchImage{}, fmt.Errorf("resolving bootstrap release %s/%s: %w", image.KubernetesVersion, arch, err)

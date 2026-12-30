@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+### New nodes get the `crictl` installable of their own architecture
+
+GKE node pools on node version 1.37.3 or later carry a `crictl` installable in `RENDERED_INSTALLABLES`. Karpenter copied it from the bootstrap pool, so an arm64 node on an amd64 bootstrap pool (or the reverse), or a node whose image is older than the bootstrap pool, could fail at `ProcessInstallables` and never register (see [#879](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/879)). The controller now reads the checksum that GKE publishes for the same `crictl` build and the architecture of the node, and points the installable at it. If GKE has not published the build, it drops the `crictl` group, and the release `configure.sh` installs the `crictl` it ships. No action is required, and existing nodes are not changed or replaced. See [crictl installable](docs/bootstrap-pool.md#crictl-installable).
+
+Check this before upgrading:
+
+- **Network access:** the controller now also reads `https://storage.googleapis.com/gke-release/cri-tools/` and nodes may download `crictl` from it. Clusters that restrict egress already need `storage.googleapis.com/gke-release` for the release artifacts.
+- **Launch failures:** if that lookup fails for a reason other than a missing build, the launch fails and is retried, like a failed release lookup.
+
 ### Controller PriorityClass defaults to `system-cluster-critical`
 
 `controller.priorityClassName` now defaults to `system-cluster-critical` instead of `gmp-critical`, and the chart creates a ResourceQuota (`karpenter-critical-pods` for a release named `karpenter`) in the release namespace, because GKE admits `system-*-critical` pods outside `kube-system` only when one exists. The controller no longer depends on Google Managed Service for Prometheus, whose operator creates `gmp-critical`. Anyone who installs the chart with the default class is affected: `helm upgrade` rolls the controller Deployment, and the pods run at priority 2000000000 instead of 1000000000. No action is required, and existing nodes are not changed.

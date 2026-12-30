@@ -56,7 +56,18 @@ The selected pool supplies credentials, cluster context, inherited kubelet confi
 
 COS uses the selected official image's GKE release. Ubuntu and opaque custom image IDs use an exact API-server version snapshot captured with image resolution. OS/date/image pins remain unchanged; see [Bootstrap release](image-selection.md#bootstrap-release).
 
-The provider retains `RENDERED_INSTALLABLES` and other source runtime policy unchanged under the compatibility assumption that they remain usable during ordinary maintenance-window version skew. The exceptions are two arguments of the `gke-node-internal-config` installable that GKE renders for the machine type of a pool: `MEMORY_RESERVED_MB` is set to the kubelet `kubeReserved.memory` of the node being launched, in MiB, and `MACHINE_TYPE` to its machine type. When GCENodeClass `spec.linuxNodeConfig.sysctls` is set, its parameters are also merged into the `NODE_CONFIG_SYSCTL` argument of that installable. This is not complete component synchronization. No target-version template pools are created by this fix, and explicit source-pool preference is unchanged.
+The provider retains `RENDERED_INSTALLABLES` and other source runtime policy unchanged under the compatibility assumption that they remain usable during ordinary maintenance-window version skew. The exceptions are two arguments of the `gke-node-internal-config` installable that GKE renders for the machine type of a pool: `MEMORY_RESERVED_MB` is set to the kubelet `kubeReserved.memory` of the node being launched, in MiB, and `MACHINE_TYPE` to its machine type. When GCENodeClass `spec.linuxNodeConfig.sysctls` is set, its parameters are also merged into the `NODE_CONFIG_SYSCTL` argument of that installable. The `crictl` group is the third exception, see [crictl installable](#crictl-installable). This is not complete component synchronization. No target-version template pools are created by this fix, and explicit source-pool preference is unchanged.
+
+### crictl installable
+
+GKE node pools on node version 1.37.3 or later render a `crictl` group into `RENDERED_INSTALLABLES`. The node installs it from the boot image only if the image preloaded the identical file, and otherwise downloads it from the public `cri-tools` bucket and checks its sha512. The group names the architecture and build of the source pool, and GKE can render a build before it publishes it, so copying it unchanged can make a node fail to bootstrap: an arm64 node on an amd64 source pool, a node whose image is older than the source pool, or a build that is not published yet.
+
+For each `crictl` installable of the source template, the controller reads the sha512 sidecar that GKE publishes for the same build and the architecture of the node being launched, and sets the installable's name, architecture, `remoteURL` and `digest` from it. An installable that already matches is left as it is, and so are all other groups.
+
+- **The build is not published, or the installable does not have the layout GKE renders today:** the controller drops the group and the `CRICTL_VERSION` and `CRICTL_TAR_HASH` entries. The release `configure.sh` then installs the `crictl` build it ships for the node's architecture, which needs the same access to `storage.googleapis.com/gke-release` that the node bootstrap already uses. The controller logs the reason.
+- **The lookup fails for another reason:** the launch fails and is retried. The controller does not guess whether the build is published.
+
+Installables of other groups that are built for another architecture are kept and reported in the controller log.
 
 ## Resolving the bootstrap pool's instance template
 
