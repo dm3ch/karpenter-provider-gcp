@@ -66,7 +66,11 @@ type ContainerOptimizedOS struct {
 
 func (c *ContainerOptimizedOS) ResolveImages(ctx context.Context, version string) (Images, error) {
 	if version == "latest" {
-		images, err := c.resolveLatestCOSImages(ctx)
+		filter, err := c.buildImageFilter(ctx)
+		if err != nil {
+			return nil, err
+		}
+		images, err := c.resolveLatestCOSImages(ctx, filter)
 		if err != nil {
 			log.FromContext(ctx).Error(err, "failed to resolve COS GKE images from image project")
 			return nil, err
@@ -135,8 +139,7 @@ func (c *ContainerOptimizedOS) resolveExactBuildCOSImage(ctx context.Context, k8
 }
 
 // Select the newest validated image per variant, continuing to older candidates during publication.
-func (c *ContainerOptimizedOS) resolveLatestCOSImages(ctx context.Context) (Images, error) {
-	filter := c.buildImageFilter(ctx)
+func (c *ContainerOptimizedOS) resolveLatestCOSImages(ctx context.Context, filter string) (Images, error) {
 	scope := cosImageNameScope(filter)
 	selected := make(map[cosVariant]*compute.Image, len(cosVariantOrder))
 	var lookupErr error
@@ -218,10 +221,13 @@ func cosVariantRequirements(variant cosVariant) scheduling.Requirements {
 
 // Milestone pins retain the existing name-template construction from an amd64 CPU base.
 func (c *ContainerOptimizedOS) resolveMilestoneBaseCOSImage(ctx context.Context) (string, error) {
-	filter := c.buildImageFilter(ctx)
+	filter, err := c.buildImageFilter(ctx)
+	if err != nil {
+		return "", err
+	}
 	scope := cosImageNameScope(filter)
 	var best *compute.Image
-	err := scanImages(ctx, c.computeService, cosImageProject, func(img *compute.Image) bool {
+	err = scanImages(ctx, c.computeService, cosImageProject, func(img *compute.Image) bool {
 		variant, ok := usableCOSVariant(img, scope)
 		if ok && variant == cosVariantAMD64CPU {
 			best = img
@@ -244,23 +250,23 @@ func cosImageNameScope(filter string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(filter, "name="), "*")
 }
 
-// buildImageFilter describes the name scope to apply locally for the cluster's
-// K8s patch version. It falls back to the broad GKE COS scope when unavailable.
-func (c *ContainerOptimizedOS) buildImageFilter(ctx context.Context) string {
+// buildImageFilter describes the name scope to apply locally for the source pool's
+// K8s patch version. It uses the broad GKE COS scope when no version provider is set.
+// A failed or unparseable version read is an error, not the broad scope: that scope selects
+// the newest COS image of any release, whose kubelet can refuse the source pool's configuration.
+func (c *ContainerOptimizedOS) buildImageFilter(ctx context.Context) (string, error) {
 	if c.versionProvider == nil {
-		return broadCOSImageFilter
+		return broadCOSImageFilter, nil
 	}
 	k8sVer, err := c.versionProvider.Get(ctx)
 	if err != nil {
-		log.FromContext(ctx).Error(err, "failed to get K8s version for COS image filter, using broad filter")
-		return broadCOSImageFilter
+		return "", fmt.Errorf("getting K8s version for COS image filter: %w", err)
 	}
 	parsed, err := k8sversion.ParseGeneric(k8sVer)
 	if err != nil {
-		log.FromContext(ctx).Error(err, "failed to parse K8s version for COS image filter, using broad filter", "version", k8sVer)
-		return broadCOSImageFilter
+		return "", fmt.Errorf("parsing K8s version %q for COS image filter: %w", k8sVer, err)
 	}
-	return fmt.Sprintf(`name=gke-%d%d%d-*`, parsed.Major(), parsed.Minor(), parsed.Patch())
+	return fmt.Sprintf(`name=gke-%d%d%d-*`, parsed.Major(), parsed.Minor(), parsed.Patch()), nil
 }
 
 func renderVersion(version string) string {

@@ -325,11 +325,11 @@ spec:
                     osVersion:
                       description: |-
                         OSVersion selects the Ubuntu release for family Ubuntu: a release such as "24.04", or
-                        "default" for the release GKE uses by default for the cluster's Kubernetes version. Omitting
-                        it for family Ubuntu means "default". It is not allowed for other families. A fixed release
-                        never changes on its own; "default" follows GKE and can change when the cluster is upgraded
-                        across a version GKE moved its default at, which drifts nodes to the new image. For cluster
-                        versions this Karpenter release has not verified, "default" uses GKE's current documented
+                        "default" for the release GKE uses by default for the bootstrap pool's Kubernetes version.
+                        Omitting it for family Ubuntu means "default". It is not allowed for other families. A fixed
+                        release never changes on its own; "default" follows GKE and can change when the bootstrap pool
+                        is upgraded across a version GKE moved its default at, which drifts nodes to the new image. For
+                        Kubernetes versions this Karpenter release has not verified, "default" uses GKE's current documented
                         default (24.04) and logs a warning. GKE publishes each release only for some Kubernetes
                         minors; an unavailable release fails image resolution instead of falling back to another
                         release. Version still pins the image build within the release.

@@ -4,6 +4,15 @@
 
 ## Unreleased
 
+### Images follow the bootstrap pool's Kubernetes version, not the control plane's
+
+`channel`, `version: latest`, Ubuntu and opaque image ID selectors now resolve against the Kubernetes version of the bootstrap source pool, read from `KUBELET_VERSION` in its instance template, instead of the control plane's version. New nodes inherit kubelet configuration, feature gates and installables from that template, and a newer kubelet can refuse them: with the control plane on 1.35 and the pool on 1.34, nodes did not register. New nodes now follow the control plane with the same lag as the pool, as before v0.9.0. See [Kubernetes version](docs/image-selection.md#kubernetes-version).
+
+Check these things before upgrading:
+
+- **A bootstrap pool behind the control plane**: the resolved image moves back to the pool's release. Karpenter marks nodes launched on the newer release as drifted and replaces them according to your disruption budgets. To keep the newer release, upgrade the bootstrap pool to the control plane's version before you upgrade Karpenter.
+- **Source pool not readable at startup**: until the pool and its template are read, image resolution reports `ImageLookupFailed` and retries. Before, image resolution did not wait for the pool.
+
 ### Controller PriorityClass defaults to `system-cluster-critical`
 
 `controller.priorityClassName` now defaults to `system-cluster-critical` instead of `gmp-critical`, and the chart creates a ResourceQuota (`karpenter-critical-pods` for a release named `karpenter`) in the release namespace, because GKE admits `system-*-critical` pods outside `kube-system` only when one exists. The controller no longer depends on Google Managed Service for Prometheus, whose operator creates `gmp-critical`. Anyone who installs the chart with the default class is affected: `helm upgrade` rolls the controller Deployment, and the pods run at priority 2000000000 instead of 1000000000. No action is required, and existing nodes are not changed.

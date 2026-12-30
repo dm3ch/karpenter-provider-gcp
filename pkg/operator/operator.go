@@ -129,7 +129,7 @@ func NewOperator(ctx context.Context, operator *operator.Operator) (context.Cont
 		options.FromContext(ctx).NodeLocation,
 		options.FromContext(ctx).ClusterName,
 	)
-	imageProvider := imagefamily.NewDefaultProvider(computeService, versionProvider, gkeProvider)
+	imageProvider := imagefamily.NewDefaultProvider(computeService, version.NewSourcePoolProvider(nodeTemplateProvider, versionProvider), gkeProvider)
 
 	projectID := options.FromContext(ctx).ProjectID
 	computeDefaultSA, err := getComputeDefaultServiceAccount(ctx, computeService, projectID, options.FromContext(ctx).NodePoolServiceAccount)

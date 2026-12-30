@@ -21,13 +21,25 @@ spec:
 
 Each term in `imageSelectorTerms` must use exactly one of three selection modes:
 
-| Mode              | Fields               | Behavior                                                                                                              |
-|-------------------|----------------------|-----------------------------------------------------------------------------------------------------------------------|
-| Channel reference | `family` + `channel` | Resolves to the channel's GKE build, never newer than the control plane. Nodes drift when the resolved build changes. |
-| Version pin       | `family` + `version` | Fixed image. Nodes never drift from image changes.                                                                    |
-| Raw image ID      | `id`                 | Explicit GCE image URL. Nodes never drift from image changes.                                                         |
+| Mode              | Fields               | Behavior                                                                                                               |
+|-------------------|----------------------|------------------------------------------------------------------------------------------------------------------------|
+| Channel reference | `family` + `channel` | Resolves to the channel's GKE build, never newer than the bootstrap pool. Nodes drift when the resolved build changes. |
+| Version pin       | `family` + `version` | Fixed image. Nodes never drift from image changes.                                                                     |
+| Raw image ID      | `id`                 | Explicit GCE image URL. Nodes never drift from image changes.                                                          |
 
 Images must be `READY` before use. Family discovery excludes `DEPRECATED`, `OBSOLETE`, and `DELETED` images; raw `id` selectors check status but not deprecation.
+
+### Kubernetes version
+
+Karpenter resolves images against the Kubernetes version of the [bootstrap source pool](bootstrap-pool.md), not the control plane's. It reads `KUBELET_VERSION` from the instance template the pool runs. Where this page says the cluster's Kubernetes version, it means this version.
+
+New nodes inherit kubelet configuration, feature gates and `RENDERED_INSTALLABLES` from that template, and these are written for the pool's release. A newer kubelet can refuse them: for example, GKE sets `ExecProbeTimeout=false` on 1.34 pools, and a 1.35 kubelet does not start with it. So new nodes stay on the pool's release, and they follow the control plane with the same lag as the pool. GKE node pools are never newer than the control plane.
+
+- **When the pool is upgraded**, the resolved image changes. Karpenter marks existing nodes as drifted and replaces them according to your disruption budgets.
+- **If the template has no `KUBELET_VERSION`**, Karpenter uses the control plane's version.
+- **If the template cannot be read**, for example before the pool is discovered at startup, image resolution fails with `ImageLookupFailed` and retries. Karpenter does not use the control plane's version instead, because a change between the two versions would change the image and drift nodes.
+
+An official COS image still installs the release encoded in its name; see [Bootstrap release](#bootstrap-release).
 
 ### Channel reference (live)
 
@@ -39,15 +51,15 @@ imageSelectorTerms:
     channel: stable
 ```
 
-GKE never runs nodes ahead of the control plane. Karpenter resolves the channel to a build that isn't newer than the control-plane version:
+Karpenter resolves the channel to a build that isn't newer than the [bootstrap pool's version](#kubernetes-version):
 
-- If the channel's default build is for the cluster's minor version and isn't newer than the control plane, Karpenter uses it.
-- Otherwise, Karpenter uses the newest build the channel lists for the cluster's minor version that isn't newer than the control plane.
-- If the channel lists no such build, Karpenter uses the control plane's own GKE version.
+- If the channel's default build is for the pool's minor version and isn't newer than the pool, Karpenter uses it.
+- Otherwise, Karpenter uses the newest build the channel lists for the pool's minor version that isn't newer than the pool.
+- If the channel lists no such build, Karpenter uses the pool's own GKE version.
 
 Karpenter compares builds by Kubernetes patch version, then by GKE build number (`-gke.N`).
 
-When the resolved build changes, Karpenter marks existing nodes as drifted and replaces them according to your disruption budgets. The resolved build changes when GKE promotes a new build for the channel or upgrades the control plane. A promoted build that is newer than your control plane reaches nodes only after the control plane is upgraded to it.
+When the resolved build changes, Karpenter marks existing nodes as drifted and replaces them according to your disruption budgets. The resolved build changes when GKE promotes a new build for the channel or upgrades the bootstrap pool. A promoted build that is newer than your bootstrap pool reaches nodes only after the pool is upgraded to it.
 
 Available channels:
 
@@ -102,11 +114,11 @@ imageSelectorTerms:
 
 ## Bootstrap release
 
-Resolved `status.images[]` rows include `kubernetesVersion`, the core GKE release to install with that image. The controller keeps image and release together through caching and launch; it does not reread a new master version after selecting an older cached image.
+Resolved `status.images[]` rows include `kubernetesVersion`, the core GKE release to install with that image. The controller keeps image and release together through caching and launch; it does not reread a new version after selecting an older cached image.
 
-- **Official COS images:** use the selected image's GKE release, not necessarily the master's exact patch/build. This preserves channel, milestone and explicit image pins. Modern official names with a two-digit Kubernetes minor are decoded, including multi-digit patches; ambiguous historical formats are not guessed.
-- **Ubuntu:** use one exact API-server version snapshot for both minor-scoped image discovery and bootstrap. An Ubuntu date pin fixes the OS image, not the kubelet release. Image discovery uses the Ubuntu image project that serves that minor (see [OS families](#os-families)).
-- **Opaque custom image IDs:** keep the pinned image/architecture and use an exact API-server version snapshot. A custom-project image is not treated as official COS merely because its name resembles one. Custom images must be compatible with the chosen bootstrap release.
+- **Official COS images:** use the selected image's GKE release, not necessarily the bootstrap pool's exact patch/build. This preserves channel, milestone and explicit image pins. Modern official names with a two-digit Kubernetes minor are decoded, including multi-digit patches; ambiguous historical formats are not guessed.
+- **Ubuntu:** use one exact snapshot of the [bootstrap pool's version](#kubernetes-version) for both minor-scoped image discovery and bootstrap. An Ubuntu date pin fixes the OS image, not the kubelet release. Image discovery uses the Ubuntu image project that serves that minor (see [OS families](#os-families)).
+- **Opaque custom image IDs:** keep the pinned image/architecture and use an exact snapshot of the bootstrap pool's version. A custom-project image is not treated as official COS merely because its name resembles one. Custom images must be compatible with the chosen bootstrap release.
 
 Core server/manifests URLs and hashes, `KUBELET_VERSION`, `configure-sh` and `user-data` come from the selected release's public GKE distribution, not the source pool. Legacy SALT fields and the competing source startup script are not inherited. Other source runtime policy, including `RENDERED_INSTALLABLES`, remains unchanged under the accepted compatibility assumption, except for the `MEMORY_RESERVED_MB` and `MACHINE_TYPE` installable arguments, which are set for the machine being launched, and the `NODE_CONFIG_SYSCTL` argument, which is merged with the GCENodeClass `spec.linuxNodeConfig.sysctls`; see [Bootstrap pool selection](bootstrap-pool.md#core-bootstrap-release-and-architecture).
 
@@ -120,8 +132,8 @@ For GKE 1.36 and later, Karpenter prefers the per-patch image GKE publishes for 
 
 **Faster startup.** Measured on a 1.36 cluster (`n2-standard-2`, same base build, provider-default boot disk), a node was Ready about 80 seconds after its VM was created with the per-patch image, against about 204 seconds with the plain image: roughly 2.5 times faster, and a pending pod was Running after about 136 seconds instead of 250. The plain image downloads the components at boot; the per-patch image has them preloaded. Samples are small (three to five runs per setup, one cluster).
 
-- **When it is used:** only when GKE published a per-patch image for the master's exact version and the selected release. Otherwise, including older GKE versions or a master patch released moments ago, the plain image is used and nothing else changes. A lookup that fails (API error) fails image resolution like any other image lookup, so `ImagesReady` turns false and the node class retries, rather than quietly switching nodes to another image.
-- **Base build:** it is the build GKE published for your master version, so it follows GKE's patch cadence and can be older than the newest plain build. If several base builds exist for one GKE version, the newest is used. Set `version: vYYYYMMDD` to choose a base build; a pin uses the per-patch image of that date when GKE published one, otherwise the plain image of that date.
+- **When it is used:** only when GKE published a per-patch image for the bootstrap pool's exact version and the selected release. Otherwise, including older GKE versions or a patch released moments ago, the plain image is used and nothing else changes. A lookup that fails (API error) fails image resolution like any other image lookup, so `ImagesReady` turns false and the node class retries, rather than quietly switching nodes to another image.
+- **Base build:** it is the build GKE published for your bootstrap pool's version, so it follows GKE's patch cadence and can be older than the newest plain build. If several base builds exist for one GKE version, the newest is used. Set `version: vYYYYMMDD` to choose a base build; a pin uses the per-patch image of that date when GKE published one, otherwise the plain image of that date.
 - **Replacement:** nodes are replaced when the OS build (release, architecture, base date) changes, not when the packaging changes: a node on a plain image is not replaced by the per-patch image of the same base build.
 - **Boot disk size:** the per-patch image is 12 GiB (the plain image 10 GiB), and GCE rejects a smaller boot disk, so an explicit Ubuntu boot disk (`disks[].boot: true`) of 10 or 11 GiB fails to launch on GKE 1.36+, with the NodeClaim reason and Warning event `BootDiskTooSmall` ([troubleshooting](troubleshooting.md#nodeclaim-launch-fails-with-bootdisktoosmall)); set `sizeGiB` to 12 or more. The plain image downloads the same components at boot, so such a small disk is not practical with either image. COS per-patch images are already larger (15 GiB).
 - **Catalog quota:** the lookup is one cached scan of the image list without server-side filters, newest first, until it is past the images published for your version (a version with no per-patch image reads the whole list, about 20 pages, once per 10 minutes). Hits are cached for an hour; a cached image is rechecked on every resolution and the scan is repeated if it was deleted or deprecated. There is no page limit, because the image of a master patch a few weeks old sits thousands of images deep, and a limit would silently switch such clusters to the plain image.
@@ -131,7 +143,7 @@ For GKE 1.36 and later, Karpenter prefers the per-patch image GKE publishes for 
 
 Karpenter supports independently published amd64 CPU (`-c-pre`), arm64 CPU (`-cos-arm64-...-c-pre`), and amd64 NVIDIA (`-c-nvda`) images. Specialized builds such as kmod, gVisor, `-test`, and cgroup v1 are excluded.
 
-With `version: latest` (including the legacy alias), Karpenter selects the newest existing, `READY`, non-deprecated image **per variant** for the cluster's Kubernetes patch version. Unusable newer candidates are skipped until an eligible image is found; there is no one-build fallback limit or last-known-good history. If the cluster version cannot be read, discovery uses the existing broader COS scope. Channels and milestone pins keep their exact target, omitting unavailable siblings rather than substituting another build or version.
+With `version: latest` (including the legacy alias), Karpenter selects the newest existing, `READY`, non-deprecated image **per variant** for the cluster's Kubernetes patch version. Unusable newer candidates are skipped until an eligible image is found; there is no one-build fallback limit or last-known-good history. If the bootstrap pool's version cannot be read, resolution fails and retries; it does not widen to COS images of every version. Channels and milestone pins keep their exact target, omitting unavailable siblings rather than substituting another build or version.
 
 `ImagesReady=True` can therefore contain a partial set. Only instance types backed by a resolved image offer new scheduling or launch capacity; unsupported requests wait or fail with an image-related capacity error, without poisoning the zonal capacity cache. Unsupported types and their offering requirements remain visible to running-node drift checks, with their scheduling offerings marked unavailable. Existing VMs remain adoptable on retries, even while image readiness is false or unknown; an unready class still cannot launch a new VM. Image drift waits for a compatible replacement; see [Drift and disruption](#drift-and-disruption).
 
@@ -209,7 +221,7 @@ spec:
 
 ## Drift and disruption
 
-When using `channel:` terms, nodes are marked as drifted when the channel build Karpenter resolves changes. That build is never newer than the control plane, as [Channel reference (live)](#channel-reference-live) describes. Karpenter replaces drifted nodes according to your NodePool's disruption budgets.
+When using `channel:` terms, nodes are marked as drifted when the channel build Karpenter resolves changes. That build is never newer than the bootstrap pool, as [Channel reference (live)](#channel-reference-live) describes. Karpenter replaces drifted nodes according to your NodePool's disruption budgets.
 
 Image drift requires ready resolution and a replacement compatible with the node's actual architecture/GPU variant. An amd64 update alone does not drift arm64 or GPU nodes. This guard does not suppress configuration drift.
 

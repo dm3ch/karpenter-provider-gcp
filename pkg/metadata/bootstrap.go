@@ -16,6 +16,12 @@ limitations under the License.
 
 package metadata
 
+import (
+	"strings"
+
+	"google.golang.org/api/compute/v1"
+)
+
 // BootstrapRelease is a complete set of core release artifacts supplied by the
 // provider. It deliberately does not model inherited installables or cluster
 // policy, and resolving its values does not belong in this package.
@@ -48,4 +54,13 @@ func (m *InstanceMetadata) SetBootstrapRelease(release BootstrapRelease) {
 	m.SetKubeEnvEntry("SERVER_BINARY_TAR_HASH", release.ServerBinaryHash)
 	m.SetKubeEnvEntry("KUBE_MANIFESTS_TAR_URL", release.ManifestsURL)
 	m.SetKubeEnvEntry("KUBE_MANIFESTS_TAR_HASH", release.ManifestsHash)
+}
+
+// SourceKubeletVersion returns the source template's KUBELET_VERSION: the release
+// that its inherited kubelet configuration, feature gates and installables were
+// written for.
+func SourceKubeletVersion(source *compute.Metadata) (string, bool) {
+	// parseKubeEnv keeps the newline that ends kube-env on its last entry.
+	value := strings.TrimSpace(parseKubeEnv(metadataValuesFromCompute(source)[KubeEnvKey]).entries["KUBELET_VERSION"])
+	return value, value != ""
 }

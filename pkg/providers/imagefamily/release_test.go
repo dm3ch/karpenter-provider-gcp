@@ -22,8 +22,10 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"google.golang.org/api/compute/v1"
+	containerv1 "google.golang.org/api/container/v1"
 
 	"github.com/karpenter-gcp/karpenter-provider-gcp/pkg/apis/v1alpha1"
+	versionprovider "github.com/karpenter-gcp/karpenter-provider-gcp/pkg/providers/version"
 )
 
 type changingVersionProvider struct {
@@ -35,6 +37,50 @@ func (p *changingVersionProvider) Get(context.Context) (string, error) {
 	index := min(p.calls, len(p.versions)-1)
 	p.calls++
 	return p.versions[index], nil
+}
+
+type fakeSourceTemplate struct{ kubeEnv string }
+
+func (f fakeSourceTemplate) GetSourceTemplateMetadata(context.Context) (*compute.Metadata, error) {
+	return &compute.Metadata{Items: []*compute.MetadataItems{{Key: "kube-env", Value: &f.kubeEnv}}}, nil
+}
+
+// Issue #882: with the control plane on 1.35 and the bootstrap pool on 1.34, new nodes
+// inherit the pool's 1.34 configuration, so latest and channel images follow the pool.
+func TestListImagesFollowSourcePoolReleaseNotControlPlane(t *testing.T) {
+	const pool = "gke-1349-gke1322001-cos-121-18867-294-16-c-pre"
+	const controlPlane = "gke-1359-gke1505001-cos-125-19216-760-8-c-pre"
+	for _, test := range []struct {
+		name string
+		term v1alpha1.ImageSelectorTerm
+	}{
+		{"latest", v1alpha1.ImageSelectorTerm{Family: v1alpha1.ImageFamilyContainerOptimizedOS, Version: "latest"}},
+		{"channel", v1alpha1.ImageSelectorTerm{Family: v1alpha1.ImageFamilyContainerOptimizedOS, Channel: v1alpha1.ImageChannelStable}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			srv := cosImageServer(t, []*compute.Image{
+				{Name: controlPlane, Status: "READY"}, {Name: pool, Status: "READY"},
+			})
+			defer srv.Close()
+			version := versionprovider.NewSourcePoolProvider(
+				fakeSourceTemplate{kubeEnv: "KUBELET_VERSION: v1.34.9-gke.1322001\n"},
+				&fakeVersionProvider{version: "v1.35.9-gke.1673001"},
+			)
+			gke := &stubGKEProvider{serverConfig: &containerv1.ServerConfig{Channels: []*containerv1.ReleaseChannelConfig{{
+				Channel:        "STABLE",
+				DefaultVersion: "1.35.9-gke.1505001",
+				ValidVersions:  []string{"1.35.9-gke.1505001", "1.34.9-gke.1322001", "1.34.8-gke.1214000"},
+			}}}}
+			provider := NewDefaultProvider(buildComputeService(t, srv), version, gke)
+			images, err := provider.List(context.Background(), &v1alpha1.GCENodeClass{Spec: v1alpha1.GCENodeClassSpec{
+				ImageSelectorTerms: []v1alpha1.ImageSelectorTerm{test.term},
+			}})
+			require.NoError(t, err)
+			require.Len(t, images, 1)
+			require.Equal(t, "projects/gke-node-images/global/images/"+pool, images[0].SourceImage)
+			require.Equal(t, "1.34.9-gke.1322001", images[0].KubernetesVersion)
+		})
+	}
 }
 
 func TestListCOSReleaseFollowsEachSelectedVariantNotMasterBuild(t *testing.T) {
