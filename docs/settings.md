@@ -112,7 +112,7 @@ Dynamic Resource Allocation (DRA) is a Kubernetes API for requesting and sharing
 
 Karpenter ignores DRA requests during scheduling simulations by default (`controller.settings.ignoreDRARequests: true`). This preserves scheduling behavior for clusters without DRA drivers, the common case on GKE.
 
-Set `ignoreDRARequests` to `false` only when the cluster has DRA drivers installed and runs workloads that schedule against `ResourceClaim`s. The controller exits at startup unless the API server serves `resource.k8s.io/v1` (Kubernetes 1.34 and later). When disabled, Karpenter registers the upstream device-allocation controller and accounts for already-published in-cluster DRA device availability. The GCP provider does not yet publish instance-type DRA device templates for provisioning new accelerator nodes ([#524](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/524)).
+Set `ignoreDRARequests` to `false` only when the cluster has DRA drivers installed and runs workloads that schedule against `ResourceClaim`s. The controller exits at startup unless the API server serves `resource.k8s.io/v1` (Kubernetes 1.34 and later). When disabled, Karpenter registers the upstream device-allocation controller and accounts for already-published in-cluster DRA device availability. The chart grants the controller read access to `deviceclasses`, `resourceclaims`, `resourceclaimtemplates` and `resourceslices`; custom RBAC must grant it too. The GCP provider does not yet publish instance-type DRA device templates for provisioning new accelerator nodes ([#524](https://github.com/karpenter-gcp/karpenter-provider-gcp/issues/524)).
 
 ```yaml
 controller:

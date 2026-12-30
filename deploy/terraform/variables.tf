@@ -193,8 +193,8 @@ variable "cloud_observability_enabled" {
 
 variable "vpa_enabled" {
   type        = bool
-  default     = false
-  description = "Enable GKE vertical Pod autoscaling, which installs the VerticalPodAutoscaler CRD and the VPA recommender, updater and admission controller. Disabled by default, matching previous module behaviour; Karpenter's predictionEnabled feature gate needs the CRD."
+  default     = null
+  description = "Enable or disable GKE vertical Pod autoscaling, which installs the VerticalPodAutoscaler CRD and the VPA recommender, updater and admission controller. Unset leaves the setting to GKE, as in earlier module versions. Set it to true when Karpenter's predictionEnabled feature gate is used, because the gate needs the CRD."
 }
 
 variable "controller_role_id" {

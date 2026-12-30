@@ -37,7 +37,7 @@ The module requires the `hashicorp/google` provider `7.46.2`.
 
 ## Vertical Pod autoscaling
 
-`vpa_enabled` (default `false`) enables GKE vertical Pod autoscaling, which installs the `VerticalPodAutoscaler` CRD and the VPA recommender, updater and admission controller. Karpenter's `predictionEnabled` feature gate sizes nodes with VPA recommendations and needs the CRD. Changing the value updates the cluster in place.
+`vpa_enabled` controls GKE vertical Pod autoscaling, which installs the `VerticalPodAutoscaler` CRD and the VPA recommender, updater and admission controller. Karpenter's `predictionEnabled` feature gate sizes nodes with VPA recommendations and needs the CRD, so set `true` when you use it. Unset (the default) leaves the setting to GKE, so a VPA enabled outside this module stays enabled; `false` disables it. Changing the value updates the cluster in place.
 
 ## Datapath
 

@@ -93,8 +93,8 @@ variable "cloud_observability_enabled" {
 
 variable "vpa_enabled" {
   type        = bool
-  default     = false
-  description = "Enable GKE vertical Pod autoscaling for this environment. The vpa e2e suite needs the VerticalPodAutoscaler CRD."
+  default     = true
+  description = "Enable GKE vertical Pod autoscaling for this environment. Keep it true: the vpa e2e suite needs the VerticalPodAutoscaler CRD, and the module would otherwise leave the setting to GKE."
 }
 
 variable "system_machine_type" {

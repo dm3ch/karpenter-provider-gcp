@@ -56,6 +56,13 @@ rules:
   - apiGroups: ["certificates.k8s.io"]
     resources: ["certificatesigningrequests"]
     verbs: ["get", "list", "watch"]
+  # DRA. Karpenter watches ResourceClaims and ResourceSlices, reads DeviceClasses to resolve a claim's
+  # device selectors, and reads ResourceClaimTemplates for pods and CapacityBuffers that reference one,
+  # whenever DRA requests are not ignored. Granted unconditionally, as karpenter-provider-aws does: a rule
+  # for an API group the cluster does not serve is inert, so it cannot be forgotten when DRA is switched on.
+  - apiGroups: ["resource.k8s.io"]
+    resources: ["deviceclasses", "resourceclaims", "resourceclaimtemplates", "resourceslices"]
+    verbs: ["get", "list", "watch"]
   {{- if .Values.controller.featureGates.predictionEnabled }}
   # VPA-informed node sizing resolves each VerticalPodAutoscaler target through its pods' owners.
   - apiGroups: ["autoscaling.k8s.io"]
